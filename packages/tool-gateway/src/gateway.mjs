@@ -241,11 +241,10 @@ export class Gateway extends EventEmitter {
         policyVersion: this.policyVersion,
         tenantId: this.tenantId,
         environment: this.environment,
+        denialReason: args.reason,
       });
       receipt.approvalReason = "USER_DENIED";
       receipt.tool = this.toolName;
-      // @ts-expect-error attach a non-canonical reason field
-      receipt.denialReason = args.reason;
       await this.storage.appendReceipt(receipt);
     } finally {
       release();
@@ -417,6 +416,8 @@ export class Gateway extends EventEmitter {
     let approval;
     /** @type {string | null} */
     let rateLimitReason = null;
+    /** Why the final decision is DENY (unsigned, persisted with the receipt). */
+    let denialReason = evaluation.decision === "DENY" ? (evaluation.reason ?? "DENIED") : null;
 
     // Rate-limit BEFORE approval. A capability under a per-second cap
     // should not consume an operator's attention with a y/N prompt only
@@ -429,6 +430,7 @@ export class Gateway extends EventEmitter {
       if (!rl.allowed) {
         finalDecision = "DENY";
         rateLimitReason = rl.reason ?? "RATE_LIMITED";
+        denialReason = rateLimitReason;
       }
     }
 
@@ -436,6 +438,7 @@ export class Gateway extends EventEmitter {
       if (!this.approval.enabled) {
         finalDecision = "DENY";
         approval = { approved: false, reason: "PROMPT_FAILED" };
+        denialReason = "PROMPT_FAILED";
       } else if (this.approval.autoApprove) {
         finalDecision = "ALLOW";
         approval = {
@@ -452,6 +455,7 @@ export class Gateway extends EventEmitter {
           approval = { approved: false, reason: "PROMPT_FAILED" };
         }
         finalDecision = approval.approved ? "ALLOW" : "DENY";
+        if (!approval.approved) denialReason = approval.reason ?? "USER_DENIED";
       }
     }
 
@@ -477,18 +481,11 @@ export class Gateway extends EventEmitter {
         policyVersion: this.policyVersion,
         tenantId: this.tenantId,
         environment: this.environment,
+        denialReason: finalDecision === "DENY" ? (denialReason ?? "DENIED") : undefined,
       });
       await this.storage.appendReceipt(receipt);
     } finally {
       release();
-    }
-
-    if (rateLimitReason) {
-      // Side-channel for non-canonical metadata. Not part of the signed
-      // payload — the receipt is already a DENY and the policyVersion
-      // captures what would have been allowed.
-      // @ts-expect-error attach a non-canonical reason field
-      receipt.denialReason = rateLimitReason;
     }
 
     this._safeEmit("receipt", receipt);

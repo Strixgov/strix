@@ -7,7 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.5.2] - unreleased
+## [0.5.3] - 2026-12-02
+
+- A DENY receipt now carries the reason it was denied (`denialReason`) as an UNSIGNED field set at mint time, so it is persisted with the receipt; before, it was attached after the write and a file store never kept it. The signed payload is unchanged (frozen schema); the field is advisory metadata, never proof. Rate-limit refusals, a prompt that could not run (`PROMPT_FAILED`) and a user or approver refusal each carry their own reason. This was merged to `main` on 2026-11-29 under version 0.5.2 after 0.5.2 had already been published (2026-11-09), so the npm 0.5.2 does not have it; `@strixgov/mcp-proxy` 0.3.1, which pins 0.5.2, therefore reports `[reason: DENIED]` where its tests expect `[reason: PROMPT_FAILED]`. 0.5.3 carries the change; `@strixgov/mcp-proxy` 0.3.2 pins it.
+- The shipped test suite grows from 12 suites (115 tests) to 14 (123 tests): `denial-reason.test.mjs` and `policy-no-widening.test.mjs` (policy precedence and no-widening) join it. The runner's floor moves from 100 to 110 tests. No other source change.
+
+## [0.5.2] - 2026-11-09
 
 - The published package now ships a runnable test suite: `npm test` runs `scripts/run-tests.mjs` over the 12 suites that need no sibling monorepo package (115 tests). It exits non-zero on zero test files, zero tests, an unreadable summary, or fewer than 100 tests. 0.5.0 and 0.5.1 shipped no tests, so `npm test` there exited 0 with 0 tests. Suites that import sibling monorepo sources stay in the repository only. One source fix: `DurableApprovalLedger` (semgrep adapter) required `dir.startsWith("/")`, so it rejected every Windows directory; it now uses `path.isAbsolute`, unchanged on POSIX. Found when the shipped suite failed on Windows.
 

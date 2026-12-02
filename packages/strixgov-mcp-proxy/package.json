@@ -1,7 +1,8 @@
 {
   "name": "@strixgov/mcp-proxy",
-  "version": "0.2.4",
-  "description": "Strix MCP Proxy — the distribution wedge for governed agent tool execution. Point your MCP client at the proxy instead of the underlying server; every callTool is intercepted, evaluated against policy, and emits a signed Ed25519 receipt. Designed so Mode 3 (capability-enforced) is the v0.2.0 upgrade path, not a rewrite.",
+  "mcpName": "io.github.Strixgov/mcp-proxy",
+  "version": "0.3.2",
+  "description": "Strix MCP Proxy — put an authorization decision in front of the MCP tools an agent uses. Point your MCP client at the proxy instead of the underlying server; every callTool is intercepted, evaluated against policy (reads pass, writes can wait for a person), and produces a signed Ed25519 receipt that verifies offline against the proxy's public key. Source-available (Elastic-2.0).",
   "license": "Elastic-2.0",
   "type": "module",
   "main": "./src/index.mjs",
@@ -19,10 +20,10 @@
     "prepublishOnly": "node -e \"const ua=process.env.npm_config_user_agent||'';if(!ua.includes('pnpm')){console.error('ABORT: publish this package with pnpm, not npm — npm publish ships raw workspace: dependency specifiers (the 0.1.7 registry defect). Run: pnpm publish --access public --no-git-checks');process.exit(1)}\""
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.0.0",
+    "@modelcontextprotocol/sdk": "^1.10.0",
     "@strixgov/capabilities-mcp-common": "0.1.2",
-    "@strixgov/mcp-adapter": "0.1.5",
-    "@strixgov/tool-gateway": "0.5.2"
+    "@strixgov/mcp-adapter": "0.1.6",
+    "@strixgov/tool-gateway": "0.5.3"
   },
   "devDependencies": {
     "zod": "^3.25.76"

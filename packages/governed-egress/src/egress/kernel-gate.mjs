@@ -90,6 +90,18 @@ function refusal(reasonCode, detail, extra = {}) {
   };
 }
 
+/**
+ * Who and what the refusal is about, taken from the presented authority. Only
+ * present when an authority was presented; a refusal for NO authority has no
+ * principal to name and none is invented.
+ */
+function authorityRef(authority) {
+  return {
+    ...(typeof authority?.decisionId === 'string' ? { decisionId: authority.decisionId } : {}),
+    ...(typeof authority?.principal === 'string' ? { principal: authority.principal } : {}),
+  };
+}
+
 function disclosureStatusFor(execution, errorKind) {
   if (execution === 'completed') return 'disclosed';
   if (errorKind === 'http') return 'disclosed';
@@ -161,6 +173,7 @@ export async function releaseUnderKernelAuthority(input) {
     return refusal(
       'AUTHORITY_CANON_UNSUPPORTED',
       `authority commitment canon ${JSON.stringify(authority.canon)} is not ${EGRESS_COMMITMENT_CANON}; this gate cannot re-derive it`,
+      authorityRef(authority),
     );
   }
 
@@ -178,6 +191,7 @@ export async function releaseUnderKernelAuthority(input) {
     const r = refusal(
       'VERIFICATION_UNAVAILABLE',
       `the gate could not re-run verification over the outbound bytes (${err?.message}); a release whose verification did not run is refused`,
+      authorityRef(authority),
     );
     tryAppend(evidence, { type: 'egress_denied', reasonCode: r.reasonCode, transportName: adapter?.name, ...endpointFields(adapter) });
     return r;
@@ -210,6 +224,7 @@ export async function releaseUnderKernelAuthority(input) {
     const r = refusal(
       'COMMITMENT_UNCONSTRUCTIBLE',
       `the gate could not construct a commitment for this release (${err?.message}); adapter ${JSON.stringify(adapter?.name ?? null)} may declare no destination`,
+      authorityRef(authority),
     );
     tryAppend(evidence, {
       type: 'egress_denied',
@@ -236,7 +251,7 @@ export async function releaseUnderKernelAuthority(input) {
     const r = refusal(
       'COMMITMENT_MISMATCH',
       `the material presented does not reconstruct the authorized egress commitment; diverging field(s): ${diverged.join(', ')}`,
-      { divergentFields: diverged, authorizedCommitmentHash: authority.commitmentHash, reconstructedCommitmentHash: reconstructed.commitmentHash },
+      { ...authorityRef(authority), divergentFields: diverged, authorizedCommitmentHash: authority.commitmentHash, reconstructedCommitmentHash: reconstructed.commitmentHash },
     );
     // A mismatch does NOT consume the grant: refusing a substitution must
     // not burn authority the legitimate release still needs, and an
@@ -257,7 +272,7 @@ export async function releaseUnderKernelAuthority(input) {
 
   // ── CONSUME, then evidence, then transport ──────────────────────────────
   if (typeof consumeAuthority !== 'function' || consumeAuthority() !== true) {
-    const r = refusal('AUTHORITY_CONSUMED', 'the kernel authority was already consumed, or could not be consumed');
+    const r = refusal('AUTHORITY_CONSUMED', 'the kernel authority was already consumed, or could not be consumed', authorityRef(authority));
     tryAppend(evidence, {
       type: 'egress_denied',
       reasonCode: r.reasonCode,
@@ -282,6 +297,7 @@ export async function releaseUnderKernelAuthority(input) {
     return refusal(
       'EVIDENCE_UNAVAILABLE',
       `attempt evidence could not be written (${err?.message}); the provider was never contacted, and the authority is spent`,
+      authorityRef(authority),
     );
   }
 

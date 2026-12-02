@@ -54,7 +54,11 @@
 import { createServer as createHttpServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import { timingSafeEqual, randomUUID, createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+// A JSON import, not readFileSync(new URL(..., import.meta.url)): when a
+// bundler (the console's Next build) inlines this module, import.meta.url
+// names the bundled chunk and its URL is not one node:fs accepts, so that
+// read failed the console build. The bundler inlines a JSON import instead.
+import pkg from '../../package.json' with { type: 'json' };
 import { governedAnthropicDocumentRequest } from '../adapters/anthropic/index.mjs';
 import { governedOpenAiDocumentRequest } from '../adapters/openai/index.mjs';
 import { createAnthropicMessagesTransport, DEFAULT_ANTHROPIC_MODEL } from '../adapters/anthropic/transport.mjs';
@@ -73,10 +77,7 @@ import { openAiStreamBody, anthropicStreamBody } from './sse.mjs';
 // of the npm package version (the detector carries its own too). Surfaces
 // that report it also report the package, so the two are never confused.
 export const PROXY_INFO = Object.freeze({ name: 'strix-egress-proxy', version: '0.2.0' });
-const PACKAGE_INFO = (() => {
-  const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
-  return Object.freeze({ name: pkg.name, version: pkg.version });
-})();
+const PACKAGE_INFO = Object.freeze({ name: pkg.name, version: pkg.version });
 /** Largest output-token limit a client may request; larger values refuse by name. */
 export const MAX_OUTPUT_TOKENS = 64_000;
 export const MAX_PROXY_BODY_BYTES = MAX_ARTIFACT_BYTES + 64 * 1024;

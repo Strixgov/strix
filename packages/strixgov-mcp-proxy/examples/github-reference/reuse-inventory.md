@@ -4,12 +4,12 @@
 
 | Existing component | Reused contract | Demo use |
 |---|---|---|
-| `@strixgov/guard@0.1.4` | `packForServer`, `buildProxyConfig`, `createApproverKey`, `approveSigned` | Selects the existing GitHub capability pack; writes exact approval requests; signs synthetic reviewer decisions over exact request bytes. |
+| `@strixgov/guard@0.2.0` | `packForServer`, `buildProxyConfig`, `createApproverKey`, `approveSigned` | Selects the existing GitHub capability pack; writes exact approval requests; signs synthetic reviewer decisions over exact request bytes. |
 | `@strixgov/capabilities-mcp-common@0.1.2` | Existing GitHub classifications | Classifies the read and merge tools; the fixture's unclassified `delete_repository` is denied by default. |
-| `@strixgov/mcp-proxy@0.2.3` | Existing MCP interception and transport path | Intercepts calls over the supported in-memory test transport; no second proxy is added. |
-| `@strixgov/mcp-adapter@0.1.4` | Capability resolution, policy evaluation, approval handling, receipt and outcome production | Used transitively by the published proxy. Its tarball's own `npm test` script fails because the tarball omits `scripts/preflight.mjs`; see the test logs. |
+| `@strixgov/mcp-proxy@0.2.4` | Existing MCP interception and transport path | Intercepts calls over the supported in-memory test transport; no second proxy is added. |
+| `@strixgov/mcp-adapter@0.1.5` | Capability resolution, policy evaluation, approval handling, receipt and outcome production | Used transitively by the published proxy. Its tarball's own `npm test` script fails because the tarball omits `scripts/preflight.mjs`; see the test logs. |
 | `@strixgov/tool-gateway@0.5.2` | Existing policy, approval, storage, receipt, and signing primitives | Supplies the gateway and persisted logs; the harness adds no competing authority or signer. |
-| `@strixgov/verifier@1.24.1` | Published receipt-chain and execution-outcome verification | Verifies signed receipts, receipt-linked outcomes, and tampering. Repository candidate 1.24.2 is unpublished and is not substituted. |
+| `@strixgov/verifier@1.25.0` | Published receipt-chain and execution-outcome verification | Verifies signed receipts, receipt-linked outcomes, and tampering. Repository candidate 1.24.2 is unpublished and is not substituted. |
 
 ## Existing source examined but not claimed as a published integration
 

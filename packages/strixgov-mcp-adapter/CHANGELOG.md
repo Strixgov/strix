@@ -5,7 +5,16 @@ All notable changes to `@strixgov/mcp-adapter` are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.1.5] - unreleased
+## [0.1.6] - 2026-12-02
+
+### Fixed
+- `rateLimits` now takes effect. Through 0.1.5 the option was passed to the gateway as a
+  top-level key the gateway never reads (it reads `policy.rateLimits`), so every configured
+  limit was silently ignored and every call went through. The limits now travel inside the
+  policy object. No receipt field changes; `policyVersion` is unchanged by limits.
+  Test: `test/rate-limits.test.mjs`.
+
+## [0.1.5]
 
 ### Fixed
 - The published package ships `scripts/` and `test/` (except the monorepo-only

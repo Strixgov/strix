@@ -16,7 +16,7 @@ security@strixgov.com.
 ## 1. Scope
 
 This document covers `@strixgov/mcp-proxy` — the standalone process
-that wraps an upstream MCP server. It applies to v0.1.0 and any
+that wraps an upstream MCP server. It was written for v0.1.0 and applies, with the updates noted below, to any
 patch release of that line.
 
 Out of scope:
@@ -36,7 +36,7 @@ Out of scope:
 ## 2. Credential boundary — where do upstream credentials live?
 
 **On disk: never, by design.** The proxy writes signed receipts
-(`receipts.jsonl`) and nothing else. No `.env` file, no credential
+(`receipts.jsonl`) and the other files in its storage directory (`execution-outcomes.jsonl`, `snapshots.jsonl`, `tool-pins.json`, the signing key, and, with `file`/`webhook` approvals, request files that contain the raw call arguments). No `.env` file, no credential
 cache, no token store. If you see secrets on disk, something in
 your wrapper script or logging is putting them there — not the
 proxy.
@@ -115,7 +115,7 @@ The four artifacts the proxy holds in any deployment shape:
 | Artifact | Contents | Sensitivity | Lifetime / Location |
 |---|---|---|---|
 | `receipts.jsonl` (or in-memory) | Signed canonical payloads: `capabilityId`, `action`, `decision`, `risk`, `mode`, `policyVersion`, `tenantId`, `environment`, **`invocationHash` (SHA-256 of args+actor)**, `evidenceHash`, `proofChainHash`, `timestamp`, `signature`, `signingKeyId`. Receipt also carries `actorId`, `actorRole`, and (if approved) `approvedBy` as un-signed display fields. | **Does NOT contain raw `args`** — only a hash. See §3.1 for what this means in practice. Never contains auth credentials. | On disk at `opts.storagePath` if set; in-memory otherwise (lost on process exit) |
-| Gateway signing key | Ed25519 private key used to sign receipts | Generated per-install if not supplied; **distinct from upstream credentials** | Memory by default. Override via `opts.signingKey` to load from your secrets manager. Persistent storage is operator-managed. |
+| Gateway signing key | Ed25519 private key used to sign receipts | Generated per-install if not supplied; **distinct from upstream credentials** | Persistent under the storage path by default since 0.1.4 (`storagePath: null` makes it ephemeral). Override via `opts.signingKey` to load from your secrets manager. Persistent storage is operator-managed. |
 | Policy config | Capability rules, risk overrides, fail-closed defaults | **Not secret.** Check it into source control. | Read at startup from the config file or CLI flags |
 | Approval gate state | Pending-approval queue (only if approvals enabled) | Holds pending-action metadata until decided | In-memory by default; lost on process exit unless you wire persistence |
 
@@ -197,7 +197,7 @@ The proxy is a single Node.js process. Crash semantics:
 |---|---|---|
 | Proxy crashes mid-tool-call | Upstream call may or may not have started (depends on timing). No receipt is written. The MCP client sees a transport error. | Restart proxy. The action did not execute in any auditable sense. Re-running the same agent input replays the call from scratch. |
 | Upstream crashes during a call | Proxy receives the error from the upstream client. Receipt is written with `decision: "DENY"` (or `"ALLOW"` if policy already approved + upstream failed AFTER consume). Error propagated to client. | Standard MCP error handling on the client side. |
-| Proxy crashes mid-approval | Pending approval is lost (in-memory queue). The held action does not execute. | Restart proxy. The action would need to be re-attempted; the previous approval is gone. |
+| Proxy crashes mid-approval | Pending in-process approval is lost; `file`/`webhook` request files stay on disk. The held action does not execute. | Restart proxy. The action would need to be re-attempted; the previous approval is gone. |
 | Disk fills up (with `storagePath` set) | New receipt writes fail. The proxy raises an error but does not fall back to silent ALLOW — fail-closed discipline. | Rotate / archive `receipts.jsonl` before restarting. |
 | Signing key not loadable | Constructor throws at startup. **The proxy does not start.** | Fix the key configuration. There is no "governance degraded but tool still runs" state. |
 
@@ -264,7 +264,7 @@ For audit clarity — the proxy's surface is bounded:
 | Direct API calls the agent makes outside the proxy | **NO** | Out-of-wrapper traffic is invisible to the proxy. Mode 3 (capability enforcement) is the answer here; not shipped in v0.1.0. |
 | The agent's own internal state, prompts, or reasoning | **NO** | The proxy is at the action boundary, not upstream of the model. |
 | The upstream MCP server's internal behavior | **NO** | The proxy trusts the upstream to honor the `callTool` request it forwards. SQL injection, command injection inside the upstream's argument handling — out of scope for the proxy. Mitigation is the upstream's own argument validation. |
-| Network egress from the agent's runtime | **NO** | Network policy is the deployment's responsibility. Mode 3 Posture B (HTTP egress gating) is the architectural answer; Strix Proxy v0.1.0 is the stdio-only variant. |
+| Network egress from the agent's runtime | **NO** | Network policy is the deployment's responsibility. Mode 3 Posture B (HTTP egress gating) is the architectural answer; Strix Proxy through 0.2.5 is the stdio-only variant; 0.3.1 (unreleased) adds an HTTP upstream with connection-time address checks, which does not make it an egress gate. |
 | The proxy's own logging / observability backend | **NO** | If you forward proxy logs to a SIEM, you're responsible for what ends up there. The proxy writes audit-relevant content to stderr (lifecycle events) and stdout-MCP-protocol (the protocol channel); receipts go to `receipts.jsonl` or in-memory. |
 
 ---

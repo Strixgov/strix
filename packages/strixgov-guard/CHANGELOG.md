@@ -2,6 +2,16 @@
 
 All notable changes to `@strixgov/guard` are documented here.
 
+## [Unreleased]
+
+### Changed
+- Generated entries launch `@strixgov/mcp-proxy@0.3.2` (was 0.2.4), the newest
+  released proxy. A clean install of the published 0.3.2 starts, `--version`
+  reports 0.3.2, and its shipped suite ran 235 pass / 0 fail from the registry
+  copy. (0.3.1 ran 234 pass / 1 fail there, against the published tool-gateway
+  0.5.2; 0.3.2 pins tool-gateway 0.5.3.) Guard 0.2.0 on npm still pins 0.2.4;
+  this takes effect in the next Guard release.
+
 ## [0.2.0] - unreleased
 
 ### Changed (breaking)

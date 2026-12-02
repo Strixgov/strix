@@ -76,6 +76,7 @@ export function newReceiptId() {
  *   policyVersion: string,
  *   tenantId?: string,
  *   environment?: string,
+ *   denialReason?: string,
  * }} args
  * @returns {import("./types.d.ts").Receipt}
  */
@@ -153,6 +154,13 @@ export function issueReceipt(args) {
     approvedBy: approval?.approvedBy,
     approvalReason: approval?.reason,
   };
+  // Unsigned side-channel: why a DENY happened. Set at mint time so it is
+  // persisted with the receipt. Not part of the signed payload (frozen
+  // schema), so it is advisory metadata, never proof.
+  if (decision === "DENY" && typeof args.denialReason === "string" && args.denialReason) {
+    // @ts-expect-error non-canonical field
+    receipt.denialReason = args.denialReason;
+  }
 
   return receipt;
 }

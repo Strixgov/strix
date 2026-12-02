@@ -2,10 +2,58 @@
  * TypeScript surface for @strixgov/mcp-proxy.
  */
 
-export interface UpstreamConfig {
+/** A child-process (stdio) upstream. */
+export interface StdioUpstreamConfig {
   command: string;
   args?: string[];
   env?: Record<string, string>;
+}
+
+/** A hosted MCP server reached over Streamable HTTP. Credentials come from the environment. */
+export interface HttpUpstreamConfig {
+  url: string;
+  headers?: Record<string, string | { fromEnv: string; prefix?: string }>;
+  allowedOrigins?: string[];
+  allowPrivateNetwork?: boolean;
+  timeoutMs?: number;
+}
+
+export type UpstreamConfig = StdioUpstreamConfig | HttpUpstreamConfig;
+
+export interface SecretScanningOptions {
+  /** Credential-shaped strings in a call's arguments. Default "block". */
+  arguments?: "block" | "warn" | "off";
+  /** Credential-shaped strings in a tool's result. Default "warn". */
+  results?: "redact" | "warn" | "off";
+}
+
+/** One constraint on a call's arguments; exactly one of the check fields besides `path`. */
+export interface ArgumentRule {
+  path: string;
+  required?: true;
+  max?: number;
+  min?: number;
+  maxLength?: number;
+  in?: unknown[];
+  pattern?: string;
+  notPattern?: string;
+  withinPath?: string;
+}
+
+export interface ConfigDescription {
+  serverId: string;
+  upstream: object;
+  capabilityCount: number;
+  policyDefault: string;
+  approval: string;
+  storagePath: string;
+  toolPinning: string;
+  hideDeniedTools: boolean;
+  secretScanning: { arguments: string; results: string };
+  argumentRuleTools: string[];
+  auditLog: "off" | "file" | "storagePath";
+  rateLimitedTools: string[];
+  warnings: string[];
 }
 
 export interface ProxyOptions {
@@ -31,6 +79,15 @@ export interface ProxyOptions {
     pollIntervalMs?: number;
   };
   storagePath?: string;
+  keyPath?: string;
+  toolPinning?: "block" | "warn" | "off";
+  repinTools?: boolean;
+  hideDeniedTools?: boolean;
+  rateLimits?: Record<string, { windowMs: number; max: number; perActor?: boolean }>;
+  secretScanning?: false | SecretScanningOptions;
+  argumentRules?: Record<string, ArgumentRule[]>;
+  /** Append every audit event as one JSON line: true = <storagePath>/audit.jsonl, or a file path. */
+  auditLog?: boolean | string;
   signingKey?: object;
   connectedMode?: { kernelUrl: string; apiKey: string; tenantId: string };
   onReceipt?: (receipt: object) => void;
@@ -51,6 +108,14 @@ export interface ProxyConfigFile {
   policy?: ProxyOptions["policy"];
   approval?: ProxyOptions["approval"];
   storagePath?: string;
+  keyPath?: string;
+  toolPinning?: ProxyOptions["toolPinning"];
+  hideDeniedTools?: boolean;
+  repinTools?: boolean;
+  rateLimits?: ProxyOptions["rateLimits"];
+  secretScanning?: ProxyOptions["secretScanning"];
+  argumentRules?: ProxyOptions["argumentRules"];
+  auditLog?: ProxyOptions["auditLog"];
 }
 
 export declare function startProxy(opts: ProxyOptions): Promise<ProxyHandle>;
@@ -58,3 +123,20 @@ export declare function loadConfig(filePath: string): Promise<ProxyConfigFile>;
 export declare function resolveCapabilities(
   capabilities: string | Array<object> | undefined,
 ): Promise<Array<object> | undefined>;
+
+export declare function describeConfig(cfg: ProxyConfigFile, capabilities?: Array<object>): ConfigDescription;
+export declare function unknownConfigKeys(cfg: object): string[];
+
+export declare const SECRET_IN_ARGUMENTS: "SECRET_IN_ARGUMENTS";
+export declare const ARGUMENT_RULE_VIOLATION: "ARGUMENT_RULE_VIOLATION";
+export declare const SECRET_PATTERNS: ReadonlyArray<{ name: string; re: RegExp }>;
+export declare function scanValue(value: unknown): {
+  findings: Array<{ pattern: string; path: string }>;
+  complete: boolean;
+};
+export declare function redactText(text: string): { text: string; patterns: string[]; count: number };
+export declare function redactValue(value: unknown): { value: unknown; patterns: string[]; count: number; complete: boolean };
+export declare function createContentGuard(opts?: {
+  secretScanning?: false | SecretScanningOptions;
+  argumentRules?: Record<string, ArgumentRule[]>;
+}): object;

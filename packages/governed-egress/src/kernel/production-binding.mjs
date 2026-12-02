@@ -84,8 +84,10 @@ export { BindingRefusal };
  *
  * @param {object} input
  * @param {object} input.decision  DTO of the kernel decision:
- *   { id, state, actionType, tenantId, tokenRedeemed, actionParams }
- *   `actionParams` are the FROZEN params the kernel captured at EVALUATED.
+ *   { id, state, actionType, tenantId, tokenRedeemed, actionParams, createdBy? }
+ *   `createdBy` (the proposing principal) is optional and rides on the
+ *   authority as `principal` so refusals can name who asked. It is NOT part of
+ *   the commitment. `actionParams` are the FROZEN params the kernel captured at EVALUATED.
  * @param {string} input.tenantId  The tenant the release is running under.
  * @param {() => boolean} input.consumeAuthority  Atomic single-use consume,
  *   supplied by the console-side caller and backed by the kernel's own token
@@ -198,6 +200,7 @@ export function bindDecisionToEgressAuthority({ decision, tenantId, consumeAutho
       canon: derived.canon,
       commitmentHash: derived.commitmentHash,
       canonicalBytes: derived.canonicalBytes,
+      ...(typeof decision.createdBy === 'string' && decision.createdBy.trim() ? { principal: decision.createdBy } : {}),
       ...authorityFields,
     }),
     consumeAuthority,

@@ -7,7 +7,136 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.2.4] - unreleased
+## [0.3.2] - 2026-12-02
+
+Pins `@strixgov/tool-gateway` 0.5.3 (exact; `workspace:*` is rewritten at `pnpm publish`) and `@strixgov/mcp-adapter` 0.1.6. Publish tool-gateway 0.5.3 first. No proxy source change: the reason a client sees for a denied call is now the specific one (`PROMPT_FAILED`, rate-limit, `USER_DENIED`) instead of `DENIED`, because tool-gateway 0.5.3 carries the unsigned `denialReason`. The MCP Registry `server.json` is prepared at 0.3.2; no 0.3.1 listing was published.
+
+## [0.3.1] - 2026-12-02
+
+Fixed in 0.3.2 (see above): this release pins `@strixgov/tool-gateway` 0.5.2 exactly, but the 0.5.2 on npm (published 2026-11-09) predates the unsigned `denialReason` change that landed on `main` on 2026-11-29 under the same version number. Installed from npm, one shipped test fails (`a client-visible denial names its reason`: the client sees `[reason: DENIED]` instead of `[reason: PROMPT_FAILED]`); the registry copy ran 234 pass / 1 fail. The call is still denied; only the reason text differs.
+
+Builds on 0.3.0 (published 2026-12-01). Published after `@strixgov/mcp-adapter` 0.1.6, which this release pins exactly.
+
+### Added
+- Call hooks (`hooks`: a module with `beforeCall` / `afterCall`; allow, deny or modify, with `failMode` and a timeout).
+  Denials are signed (`HOOK_DENIED`, `HOOK_FAILED`); modified arguments and results are re-scanned.
+- OpenTelemetry export (`telemetry`): OTLP/HTTP JSON spans with hashes only, bounded queue, never affects a call.
+- Detection hardening (see README, "Scanning and pinning hardening"): normalised and percent-decoded detection
+  forms, split-credential findings with whole-result withholding, exact upstream-credential matching,
+  `secretScanning.results: "block"`, control-character stripping (`secretScanning.stripControlCharacters`).
+- `TOOL_DEFINITION_UNVERIFIED`: in `block` mode a call is refused when the pin cannot be checked. Pin hash covers
+  `title`, `outputSchema`, `icons`, `execution`; paged tool lists are followed.
+- `destructiveHint: true` raises capability risk to at least HIGH.
+- Client errors for a signed denial end `[reason: <denialReason>]`.
+- Audit events `tool_pins.repin_active` and `rate_limits.untrusted_actor` (startup warnings).
+
+### Changed
+- Unknown top-level config keys are refused by `loadConfig` and `--validate` (they were ignored or warned).
+- CLI argument parsing is strict: unknown options, stray arguments and flags combined with `--config` are errors.
+- Webhook approver: reads the request file by path, notifies without delaying the approval deadline, Slack-safe
+  text with credentials redacted.
+- HTTP upstream: address classifier extended; a truncated response body is an unknown outcome, not a failure.
+- Startup failure after the upstream connected closes the upstream.
+
+### Merge note
+`main`'s 0.3.0 credential scanning, argument rules, `auditLog` and `--validate` are the single implementation.
+The separate argument-rules module and the `contentScanning` option / `--scan-*` flags that existed only on the
+0.2.6 branch were removed in favour of `secretScanning`, `--secret-scanning-*` and the 0.3.0 `argumentRules`
+(`required`, `max`, `min`, `maxLength`, `in`, `pattern`, `notPattern`, `withinPath`). Defaults follow 0.3.0:
+`secretScanning.results` is `warn`.
+
+## [0.3.0] - 2026-12-01
+
+Why 0.3.0 and not a patch: the features below were merged to `main` after 0.2.5 was published
+(2026-11-29T08:41Z) while this file already listed them under 0.2.5, so the 0.2.5 on npm does not contain
+them (its `src/` has no `http-upstream.mjs` and no `tool-guard.mjs`). Tool pinning also changes a default
+(`toolPinning: block`) and credential scanning refuses calls that used to pass, so this is a minor release.
+
+### Added
+- Credential scanning of tool arguments and results (`src/content-guard.mjs`). `secretScanning.arguments`
+  (default `block`): a call whose arguments contain a credential-shaped string is refused before the upstream
+  is contacted, with a signed DENY (`SECRET_IN_ARGUMENTS`). `secretScanning.results` (default `warn`; `redact`
+  opt-in): credential-shaped strings in a result are reported or replaced with `[REDACTED:<kind>]` before the
+  client sees them. Formats listed in the README (cloud, source host, chat, payment and AI-provider keys,
+  private-key blocks, JWTs); it is not data-loss prevention and a clean scan means "no listed format found".
+  In `block` mode the matched text is not put in a receipt, audit event or log, and the denial receipt binds
+  the arguments with the credential redacted. In `warn` and `off` modes the call is sent unchanged: the receipt
+  hashes the real arguments and an approval request shows them. A credential used as an object key is masked in
+  finding paths. A value too deep or large to scan is a finding (fails closed). CLI
+  `--secret-scanning-args`, `--secret-scanning-results` (also with `--config`, where they override the file); config
+  `secretScanning` (or `false`). Hardened after an independent review: linear-time matchers, private keys
+  redacted through the END line, `redact` mode never returns an unscanned subtree, upstream error text scrubbed,
+  more formats (GitLab, Stripe webhook, Google OAuth, Hugging Face, SendGrid, OpenAI legacy and service-account
+  keys, `scheme://user:password@host`), a `result.unscanned_content` audit note for binary results, and argument
+  `pattern` rules that repeat a group containing a quantifier or an alternation, or exceed 1,000 characters, refused at startup (a heuristic, not a proof of cost). `auditLog` accepts only true, an absolute path or `~/`; upstream error text is scrubbed in the audit log in every mode.
+  **Behaviour change:** a call that carries a credential-shaped string in its arguments is now refused by
+  default. Set `secretScanning.arguments` to `warn` or `off` to keep the old behaviour.
+- `auditLog` (`true` or a file path): appends every audit event as one JSON line, created owner-only (an existing file keeps its mode). Unsigned operational
+  log for log shippers; the signed receipts remain the record. Off by default.
+- Argument rules (`argumentRules`): per tool (or `*`), constraints on a call's arguments (`required`, `max`,
+  `min`, `maxLength`, `in`, `pattern`, `notPattern`, `withinPath`). A violated rule refuses the call with a
+  signed DENY (`ARGUMENT_RULE_VIOLATION`) naming the path and rule, never the value. Rules only make a call
+  stricter; they cannot turn a policy DENY or an approval requirement into a pass. `withinPath` refuses `..`
+  escapes, backslash tricks, relative paths, NUL bytes and prefix look-alikes.
+- `strix-mcp-proxy --validate --config <path>`: reads and checks a config, resolves the capability pack, prints
+  what it would do (upstream origin and header names, never values; approval mode; pinning; scanning; rules) with
+  warnings for risky settings, and exits 0 or 1. Connects to nothing. Unknown top-level config keys are
+  reported (and warned about at startup): a typo in a security setting used to be ignored silently.
+- Type declarations now cover the HTTP upstream, pinning, rate limits, scanning, rules and `describeConfig`.
+- HTTP upstream (`upstream.url`, CLI `--upstream-url` / `--upstream-header-env`): the proxy keeps
+  speaking stdio to its client and reaches a hosted MCP server over Streamable HTTP. Same policy,
+  approval, receipt and outcome pipeline as a stdio upstream; no receipt or outcome schema change.
+  New module `src/http-upstream.mjs` refuses non-https remote URLs, userinfo in URLs, literal
+  credential header values, off-origin requests, all redirects, and hosts resolving to private,
+  link-local, loopback or metadata addresses (`allowPrivateNetwork` admits private ranges only).
+  Header credentials come from environment variables and are scrubbed from error messages. A sent
+  but unanswered call is reported as `UPSTREAM_OUTCOME_UNKNOWN`, signed `FAILED`/`EXECUTOR_ERROR`,
+  and never retried. Tests: `test/http-upstream.test.mjs`, `test/http-upstream-e2e.test.mjs`
+  (a real SDK Streamable HTTP server on loopback), `test/http-upstream-config.test.mjs`.
+  Observed once against one public hosted server (`https://mcp.deepwiki.com/mcp`, no credential).
+  Not supported: the proxy listening on HTTP, legacy HTTP+SSE upstreams, OAuth.
+- Tool-definition pinning (`toolPinning`, default `block`; CLI `--tool-pinning`, `--repin-tools`),
+  in new `src/tool-guard.mjs`. Each tool's name, description, input schema and annotations are
+  hashed on first sight and re-read before every call. A changed tool is hidden from `tools/list`
+  and refused before the upstream with a signed DENY (`TOOL_DEFINITION_CHANGED`). Pins persist in
+  `<storagePath>/tool-pins.json` (unsigned). Behaviour change for existing installs: a tool whose
+  definition changes after the first run is now refused until an operator repins.
+- `hideDeniedTools` (opt-in; CLI `--hide-denied-tools`): leaves tools policy always denies out of
+  `tools/list`. Default unchanged: the list is passed through.
+- `rateLimits` in config and `startProxy`. Fixes a silent gap: the option previously given to
+  `@strixgov/mcp-adapter` was never applied (the gateway reads `policy.rateLimits`), so the proxy
+  now passes limits inside `policy`. `policyVersion` is unchanged by them.
+- HTTP upstream `maxResponseBytes` (default 8 MiB): an oversized response is discarded while
+  streaming and the call fails.
+- Research note behind these choices: `docs/strategy/mcp-gateway-landscape-2026-11-29.md`.
+- `@modelcontextprotocol/sdk` range raised to `^1.10.0`, the first release with the Streamable
+  HTTP client transport.
+
+## [0.2.5] - 2026-11-29
+
+Published to npm 2026-11-29T08:41Z by the operator. Documentation and metadata only; the package's `src/` is
+that of 0.2.4. (An earlier version of this file listed the 0.3.0 features here by mistake.)
+
+### Changed (documentation and package metadata)
+- README opens with a "Choose your path" table (Guard, this proxy, the adapter, the verifier,
+  hosted/commercial) and states the boundary in two lines before any feature list.
+- Removed "v0.2.0 (planned)" wording that outlived 0.2.0: the feature table now reads "Shipped
+  through 0.2.x" against "Not built (no date committed)". Mode 3 (capability-enforced) and the
+  HTTP transport have not shipped in any release; the README no longer implies a version for them.
+- Requirements note that `@strixgov/guard` needs Node 20 or later while this package still supports 18.
+- `package.json` description no longer says Mode 3 is "the v0.2.0 upgrade path".
+- `examples/synthetic-server/`: a dependency-free synthetic stdio MCP server, a config that classifies its
+  three tools, and `quickstart.mjs`, a safe walkthrough (read passes, write pauses, a person decides,
+  refusals never run, signed receipts, the verify command). Covered by `test/synthetic-quickstart.test.mjs`.
+  No change to `src/` or `bin/`.
+- README "Compatibility, as observed" table: two rows Observed, the rest Not tested or Not supported.
+  (Confirmed present in the published 0.2.5 tarball; an earlier draft listed it under 0.3.0.)
+- Adds `mcpName` (`io.github.Strixgov/mcp-proxy`) to `package.json`, which the official MCP Registry
+  requires inside the published npm package to verify ownership, and a `server.json` for
+  `mcp-publisher` (validated with `mcp-publisher validate`; not shipped in the tarball).
+  The registry listing was published 2026-11-30 (pointer to the npm package).
+
+## [0.2.4] - 2026-11-15
 
 ### Changed
 - Pins `@strixgov/mcp-adapter` 0.1.5 (was 0.1.4), whose published package runs `npm test`.

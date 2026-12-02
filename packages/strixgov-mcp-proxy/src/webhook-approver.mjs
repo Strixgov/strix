@@ -27,7 +27,17 @@
  * No new dependency: uses global fetch (Node >= 18).
  */
 
+import fs from "node:fs/promises";
 import { fileApprover } from "@strixgov/tool-gateway";
+import { createContentGuard } from "./content-guard.mjs";
+
+const previewGuard = createContentGuard({ results: "redact" });
+
+/** Neutralise Slack markup in attacker-influenced text: code-span breakers and mentions/links. */
+function slackSafe(text) {
+  return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/`/g, "\u2019");
+}
+
 
 /** Max characters of the args preview embedded in the notification. */
 const ARGS_PREVIEW_MAX = 240;
@@ -46,16 +56,18 @@ export function buildWebhookPayload(req) {
   if (inv.args !== undefined && inv.args !== null) {
     try {
       const s = JSON.stringify(inv.args);
-      argsPreview = s.length > ARGS_PREVIEW_MAX ? `${s.slice(0, ARGS_PREVIEW_MAX - 3)}...` : s;
+      // Credentials are redacted before the preview leaves the machine, whatever the scan mode.
+      const safe = previewGuard.redactText(s);
+      argsPreview = slackSafe(safe.length > ARGS_PREVIEW_MAX ? `${safe.slice(0, ARGS_PREVIEW_MAX - 3)}...` : safe);
     } catch {
       argsPreview = "<unserializable>";
     }
   }
   const lines = [
     ":shield: *Strix approval required*",
-    `*Server:* ${req.serverId ?? "unknown"}`,
-    `*Capability:* ${cap.id ?? inv.capabilityId ?? "unknown"} (risk: ${cap.risk ?? "unknown"})`,
-    `*Action:* ${inv.action ?? "unknown"}`,
+    `*Server:* ${slackSafe(req.serverId ?? "unknown")}`,
+    `*Capability:* ${slackSafe(cap.id ?? inv.capabilityId ?? "unknown")} (risk: ${slackSafe(cap.risk ?? "unknown")})`,
+    `*Action:* ${slackSafe(inv.action ?? "unknown")}`,
     `*Args:* \`${argsPreview}\``,
     `*Request:* \`${req.requestId}\``,
     "",
@@ -115,7 +127,36 @@ export function webhookApprover(opts) {
     }
   };
 
-  let pendingRequest = null;
+  // The notification describes the request FILE that was just written (read
+  // back by path), never shared per-instance state: two calls in flight must
+  // not be able to label each other's approvals.
+  const NOTIFY_TIMEOUT_MS = 4000;
+  async function notify(requestPath, requestId) {
+    let req = {};
+    try { req = JSON.parse(await fs.readFile(requestPath, "utf8")); } catch { /* notify with what we know */ }
+    const payload = buildWebhookPayload({ serverId: opts.serverId, capability: req.capability, invocation: req.invocation, requestId });
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), NOTIFY_TIMEOUT_MS);
+    try {
+      // redirect: "manual" — a notification must not be bounced to another host.
+      const res = await doFetch(webhookUrl, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: ctl.signal,
+        redirect: "manual",
+      });
+      audit({ kind: res.status >= 200 && res.status < 300 ? "approval.webhook.notified" : "approval.webhook.notify_failed", detail: { requestId, status: res.status } });
+      try { await res.body?.cancel?.(); } catch { /* ignore */ }
+    } catch (err) {
+      // Best-effort: the request file is the source of truth; the decision
+      // path (response file / timeout DENY) is unaffected by a lost notification.
+      audit({ kind: "approval.webhook.notify_failed", detail: { requestId, error: err?.name === "AbortError" ? "timeout" : (err?.message ?? String(err)) } });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   const inner = fileApprover({
     requestDir: opts.requestDir,
     timeoutMs: opts.timeoutMs,
@@ -123,40 +164,11 @@ export function webhookApprover(opts) {
     requireSignedResponse: opts.requireSignedResponse,
     approverKeys: opts.approverKeys,
     maxResponseAgeMs: opts.maxResponseAgeMs,
-    onRequestWritten: async (_requestPath, requestId) => {
-      const payload = buildWebhookPayload({ ...pendingRequest, requestId });
-      try {
-        const res = await doFetch(webhookUrl, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(payload),
-        });
-        if (res.ok) {
-          audit({ kind: "approval.webhook.notified", detail: { requestId, status: res.status } });
-        } else {
-          audit({
-            kind: "approval.webhook.notify_failed",
-            detail: { requestId, status: res.status },
-          });
-        }
-      } catch (err) {
-        // Best-effort notification: the request file is the source of
-        // truth; the decision path (response file / timeout DENY) is
-        // unaffected by a lost notification.
-        audit({
-          kind: "approval.webhook.notify_failed",
-          detail: { requestId, error: err?.message ?? String(err) },
-        });
-      }
-    },
+    // Not awaited: a hung webhook must not delay the approval deadline.
+    onRequestWritten: (requestPath, requestId) => { void notify(requestPath, requestId); },
   });
 
   return async function webhookApproverPrompt(capability, invocation, callOpts) {
-    pendingRequest = { serverId: opts.serverId, capability, invocation };
-    try {
-      return await inner(capability, invocation, callOpts);
-    } finally {
-      pendingRequest = null;
-    }
+    return inner(capability, invocation, callOpts);
   };
 }

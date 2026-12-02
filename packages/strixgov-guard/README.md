@@ -150,7 +150,7 @@ governed path. Guard is a developer-side control, not that boundary.
 ```
 
 Generated client entries launch a pinned `@strixgov/mcp-proxy` version
-(0.2.4), and that proxy pins its Strix dependencies (tool-gateway, mcp-adapter,
+(0.3.2), and that proxy pins its Strix dependencies (tool-gateway, mcp-adapter,
 capabilities-mcp-common) exactly, so a new Strix release does not change what an
 existing install runs. Third-party dependencies, such as the MCP SDK, still
 resolve within their declared ranges when `npx` installs the proxy.

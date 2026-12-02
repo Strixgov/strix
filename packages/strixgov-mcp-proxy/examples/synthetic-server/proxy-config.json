@@ -1,0 +1,16 @@
+{
+  "_comment": "Template. quickstart.mjs writes a copy with absolute paths for you. Capabilities are inline, so no companion pack is needed. 'default': 'DENY' means a tool you did not classify does not run. Guard's defaults pause unclassified tools for a person instead.",
+  "serverId": "synthetic-notes",
+  "upstream": { "command": "node", "args": ["./server.mjs", "--data", "./data"] },
+  "capabilities": [
+    { "id": "synthetic.read_note",    "name": "read_note",    "risk": "LOW",      "mode": "READ"  },
+    { "id": "synthetic.write_note",   "name": "write_note",   "risk": "MEDIUM",   "mode": "WRITE" },
+    { "id": "synthetic.delete_notes", "name": "delete_notes", "risk": "CRITICAL", "mode": "WRITE" }
+  ],
+  "policy": {
+    "riskOverrides": { "LOW": "ALLOW", "MEDIUM": "APPROVAL_REQUIRED", "CRITICAL": "DENY" },
+    "default": "DENY"
+  },
+  "approval": { "enabled": true, "type": "file", "requestDir": "./approvals", "timeoutMs": 60000, "pollIntervalMs": 100 },
+  "storagePath": "./receipts"
+}

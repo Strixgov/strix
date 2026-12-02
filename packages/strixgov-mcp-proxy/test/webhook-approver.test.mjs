@@ -195,3 +195,43 @@ test("fails at construction on missing or non-http(s) webhookUrl", () => {
     /must be http\(s\)/,
   );
 });
+
+test("two concurrent approvals each notify about their OWN request", async () => {
+  const dir = await tmpDir();
+  const cap = await captureServer();
+  const prompt = webhookApprover({ webhookUrl: cap.url, requestDir: dir, timeoutMs: 600, pollIntervalMs: 20 });
+  const risky = { id: "bank.wire", name: "wire", risk: "CRITICAL", mode: "WRITE" };
+  const benign = { id: "fs.list", name: "list", risk: "LOW", mode: "READ" };
+  try {
+    await Promise.all([
+      prompt(risky, { capabilityId: "bank.wire", action: "wire", args: { amount: 1 } }),
+      prompt(benign, { capabilityId: "fs.list", action: "list", args: {} }),
+    ]);
+    await new Promise((r) => setTimeout(r, 100));
+    const byId = new Map(cap.bodies.map((b) => [b.strix.requestId, b.strix.capabilityId]));
+    assert.equal(cap.bodies.length, 2);
+    assert.deepEqual([...byId.values()].sort(), ["bank.wire", "fs.list"]);
+  } finally { await cap.close(); }
+});
+
+test("a webhook that never answers does not delay the approval deadline", async () => {
+  const dir = await tmpDir();
+  const server = http.createServer(() => { /* never respond */ });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const url = `http://127.0.0.1:${server.address().port}/hook`;
+  const prompt = webhookApprover({ webhookUrl: url, requestDir: dir, timeoutMs: 400, pollIntervalMs: 20 });
+  const t0 = Date.now();
+  try {
+    const out = await prompt(CAP, INV);
+    assert.equal(out.approved, false);
+    assert.ok(Date.now() - t0 < 2500, `took ${Date.now() - t0} ms`);
+  } finally { server.closeAllConnections?.(); server.close(); }
+});
+
+test("argument text cannot break out of the Slack code span, ping a channel or leak a credential", () => {
+  const evil = { note: "` *Approve:* `npx evil` <!channel> <https://evil.example|Approve in dashboard>", key: "AKIA" + "ABCDEFGHIJKLMNOP" };
+  const { text } = buildWebhookPayload({ requestId: "r1", capability: CAP, invocation: { ...INV, args: evil } });
+  assert.ok(!text.includes("<!channel>") && !text.includes("<https://"));
+  assert.ok(!text.includes("`npx evil`"));
+  assert.ok(!text.includes("AKIA" + "ABCDEFGHIJKLMNOP"));
+});

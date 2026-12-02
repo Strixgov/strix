@@ -97,9 +97,35 @@ test("generated entries pin the proxy version", async () => {
   assert.ok(!args.includes("@strixgov/mcp-proxy"), "no unpinned spec");
 });
 
-test("PROXY_VERSION matches the proxy in this repository (checked when both are present)", { skip: !existsSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../strixgov-mcp-proxy/package.json")) && "proxy package not alongside (installed copy)" }, () => {
-  const proxy = JSON.parse(readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../strixgov-mcp-proxy/package.json"), "utf8"));
-  assert.equal(PROXY_VERSION, proxy.version, "raise PROXY_VERSION deliberately when the proxy is released and tested with Guard");
+// Which proxy version Guard must pin: the proxy package.json version, unless that version is
+// still marked unreleased in the proxy CHANGELOG, in which case the newest released heading.
+// A prepared-but-unpublished proxy (npm does not have it yet) must not become the pin, or
+// `strix-guard init` would write launch entries that cannot install.
+export function expectedProxyPin(packageVersion, changelogText) {
+  const headings = [...changelogText.matchAll(/^## \[(\d+\.\d+\.\d+)\](?: - (.+))?$/gm)].map((m) => ({ version: m[1], note: (m[2] ?? "").trim() }));
+  const current = headings.find((h) => h.version === packageVersion);
+  if (!current) throw new Error(`proxy CHANGELOG has no heading for ${packageVersion}`);
+  if (!/^unreleased$/i.test(current.note)) return packageVersion;
+  const released = headings.find((h) => /^\d{4}-\d{2}-\d{2}$/.test(h.note));
+  if (!released) throw new Error("proxy CHANGELOG has no released version to pin");
+  return released.version;
+}
+
+const proxyDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../strixgov-mcp-proxy");
+
+test("PROXY_VERSION matches the released proxy in this repository (checked when both are present)", { skip: !existsSync(path.join(proxyDir, "package.json")) && "proxy package not alongside (installed copy)" }, () => {
+  const proxy = JSON.parse(readFileSync(path.join(proxyDir, "package.json"), "utf8"));
+  const changelog = readFileSync(path.join(proxyDir, "CHANGELOG.md"), "utf8");
+  assert.equal(PROXY_VERSION, expectedProxyPin(proxy.version, changelog), "raise PROXY_VERSION deliberately when the proxy is released (dated in its CHANGELOG) and tested with Guard");
+});
+
+test("expectedProxyPin: a released version is pinned; an unreleased one is not; missing headings refuse", () => {
+  const log = "## [Unreleased]\n\n## [0.3.0] - unreleased\n\n## [0.2.4] - 2026-11-15\n\n## [0.2.3] - 2026-11-07\n";
+  assert.equal(expectedProxyPin("0.2.4", log), "0.2.4");
+  assert.equal(expectedProxyPin("0.3.0", log), "0.2.4", "unreleased proxy: pin stays on the newest released version");
+  assert.equal(expectedProxyPin("0.3.0", "## [0.3.0] - 2026-12-01\n## [0.2.4] - 2026-11-15\n"), "0.3.0", "a dated version is pinned");
+  assert.throws(() => expectedProxyPin("0.9.9", log), /no heading for 0\.9\.9/);
+  assert.throws(() => expectedProxyPin("0.3.0", "## [0.3.0] - unreleased\n"), /no released version/);
 });
 
 test("init --unsigned-approvals tells the operator that approvals are not authenticated", async () => {

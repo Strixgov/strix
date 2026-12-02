@@ -37,9 +37,21 @@ const __dirname = path.dirname(url.fileURLToPath(import.meta.url));
 const ADAPTER_DIR = path.resolve(__dirname, "..");                                // packages/strixgov-mcp-adapter
 const GATEWAY_DIR = path.resolve(ADAPTER_DIR, "..", "tool-gateway");              // packages/tool-gateway
 
+/**
+ * Run npm. On Windows `npm` is `npm.cmd`, which Node refuses to spawn without a
+ * shell (ENOENT, or EINVAL since the 2024 child_process hardening), so the
+ * Windows path goes through a shell with each argument quoted. POSIX is
+ * unchanged.
+ */
+function runNpm(args, options) {
+  if (process.platform !== "win32") return execFileSync("npm", args, options);
+  const quote = (a) => (/[\s"&|<>^()%!]/.test(a) ? `"${a.replace(/"/g, '""')}"` : a);
+  return execFileSync("npm", args.map(quote), { ...options, shell: true });
+}
+
 /** Run `npm pack <dir>` into <outDir> and return the absolute tarball path. */
 function packTo(srcDir, outDir) {
-  const out = execFileSync("npm", ["pack", srcDir, "--pack-destination", outDir], {
+  const out = runNpm(["pack", srcDir, "--pack-destination", outDir], {
     cwd: outDir,
     encoding: "utf8",
   });
@@ -83,8 +95,7 @@ test("packed tarball is importable when installed with only the declared peer de
 
     // 3) Install offline-style: no audit, no funding, no scripts. Tool-gateway
     //    has zero runtime deps so this resolves entirely from local tarballs.
-    execFileSync(
-      "npm",
+    runNpm(
       ["install", "--no-audit", "--no-fund", "--ignore-scripts", "--loglevel=error"],
       { cwd: consumer, encoding: "utf8" },
     );

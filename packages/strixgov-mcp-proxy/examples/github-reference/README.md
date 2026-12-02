@@ -23,7 +23,7 @@ STRIX_EVIDENCE_DIR="$REPO/docs/evidence/github-mcp-reference-demo/run" npm test
 
 `npm ci` installs the exact versions in the lockfile. The run writes sanitized scenario results, published package versions, policy and capability revisions, exact approval requests and signed responses, consumption status, signed proxy receipts and execution outcomes, the public verification JWK, fixture invocation/outcome logs, independent verifier output/exit codes, and SHA-256 sums under `STRIX_EVIDENCE_DIR`. Private keys and the temporary Guard approver key stay under a temporary OS directory and are deleted after the run. The actual run should be performed from a temporary consumer, not by installing into the repository workspace.
 
-The generated JSONL receipt chain is verified by the installed `@strixgov/verifier@1.24.1` artifact. Its tampered copy must fail verification. The current repository's verifier 1.24.2 is source-only and is not installed or claimed here.
+The generated JSONL receipt chain is verified by the installed `@strixgov/verifier@1.25.0` artifact. Its tampered copy must fail verification. Versions are pinned in package.json and package-lock.json; the runner prints the installed version it actually used.
 
 ## What this demo does not establish
 

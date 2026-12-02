@@ -1012,3 +1012,49 @@ test('ENDPOINT EVIDENCE: the endpoint entry never carries a credential — the t
   assert.equal(attempt.endpoint.baseUrl, 'https://api.example.invalid');
   assert.ok(!JSON.stringify(attempt).includes('never-logged-key'), 'the evidence entry never carries the credential');
 });
+
+// ───────────────────────────────────────────────────────────────────────────
+// Refusals name the decision and the proposing principal when authority was presented.
+// ───────────────────────────────────────────────────────────────────────────
+
+test('REFUSALS carry the decision id and proposing principal, taken from the presented authority; no authority means none is invented', async () => {
+  const { governed, frozen } = await approvedRelease();
+  const mkBound = (over = {}) => bindDecisionToEgressAuthority({
+    decision: decisionFor(frozen, { createdBy: 'analyst@healthcare.example', ...over }), tenantId: TENANT, consumeAuthority: singleUseConsume(),
+  });
+  const run = (bound, material, extra = {}) => releaseUnderKernelAuthority({
+    authority: bound.authority, material, adapter: spyAdapter(), detector: createPatternDetector(),
+    evidence: createInMemoryEvidenceLog(), consumeAuthority: bound.consumeAuthority, ...extra,
+  });
+  const good = { text: governed.releaseText, prompt: governed.prompt };
+  const named = (r, code) => {
+    assert.equal(r.reasonCode, code);
+    assert.equal(r.decisionId, 'cm_decision_1');
+    assert.equal(r.principal, 'analyst@healthcare.example');
+  };
+  // mismatch
+  named(await run(mkBound(), { text: buildRecordText(), prompt: PROMPT }), 'COMMITMENT_MISMATCH');
+  // consumed
+  const b = mkBound(); await run(b, good); named(await run(b, good), 'AUTHORITY_CONSUMED');
+  // unsupported canon
+  const b2 = mkBound(); named(await run({ ...b2, authority: { ...b2.authority, canon: 'other-canon' } }, good), 'AUTHORITY_CANON_UNSUPPORTED');
+  // verification could not run
+  named(await run(mkBound(), good, { detector: { scan() { throw new Error('boom'); } } }), 'VERIFICATION_UNAVAILABLE');
+  // attempt evidence unavailable
+  named(await run(mkBound(), good, { evidence: { append() { throw new Error('disk'); } } }), 'EVIDENCE_UNAVAILABLE');
+  // a decision with no createdBy yields a decision id but no principal
+  const noPrincipal = await run(mkBound({ createdBy: undefined }), { text: buildRecordText(), prompt: PROMPT });
+  assert.equal(noPrincipal.decisionId, 'cm_decision_1');
+  assert.equal('principal' in noPrincipal, false);
+  // no authority at all: nothing to name
+  const none = await releaseUnderKernelAuthority({ authority: null, material: good, adapter: spyAdapter(), detector: createPatternDetector(), evidence: createInMemoryEvidenceLog(), consumeAuthority: () => true });
+  assert.equal(none.reasonCode, 'AUTHORITY_REQUIRED');
+  assert.equal('principal' in none, false);
+  assert.equal('decisionId' in none, false);
+});
+
+test('the principal is NOT part of the commitment: changing createdBy leaves the commitment hash unchanged', async () => {
+  const { frozen } = await approvedRelease();
+  const h = (createdBy) => bindDecisionToEgressAuthority({ decision: decisionFor(frozen, { createdBy }), tenantId: TENANT, consumeAuthority: singleUseConsume() }).authority.commitmentHash;
+  assert.equal(h('a@x.example'), h('b@x.example'));
+});

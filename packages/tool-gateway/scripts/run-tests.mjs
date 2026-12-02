@@ -17,8 +17,8 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const testDir = fileURLToPath(new URL("../test", import.meta.url));
 // Node counts an empty test file as one passing test, so "> 0" is not enough.
-// The shipped suites hold 115 tests at 0.5.2.
-const MIN_TESTS = 100;
+// The shipped suites hold 123 tests at 0.5.3 (115 at 0.5.2).
+const MIN_TESTS = 110;
 
 const fail = (msg) => {
   process.stderr.write(`\n  @strixgov/tool-gateway: ${msg}\n\n`);

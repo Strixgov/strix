@@ -1,11 +1,62 @@
 # @strixgov/mcp-proxy
 
-**The distribution wedge for governed agent tool execution. Point your MCP client at the proxy instead of the underlying server — every `callTool` becomes intercepted, evaluated against policy, and emits a signed Ed25519 receipt. Designed so Mode 3 enforcement is the v0.2.0 upgrade path, not a rewrite.**
+**Put an authorization decision in front of the MCP tools your agent already uses. Point your MCP client at the proxy instead of the underlying server — every `callTool` is intercepted, evaluated against policy, and produces a signed Ed25519 receipt, whether the call was allowed or refused. Reads you classify as low-risk pass; writes and unclassified tools stop and wait for a person under Guard's defaults, or as your config says.**
+
+## Choose your path
+
+| You want | Use | Licence |
+|---|---|---|
+| The fastest start: wrap the MCP servers in Claude Code, Claude Desktop or Cursor (designed for all three; only Claude Code has been observed end to end, through Guard with unsigned approvals and with a hand-written config; signed approvals have not been exercised with a person), with signed approvals, in one command | [`npx @strixgov/guard init`](https://www.npmjs.com/package/@strixgov/guard) (Guard configures this proxy for you) | Guard: MIT |
+| Hand-written policy for one server, a CI job, or a server Guard does not know | This package: `strix-mcp-proxy --config <file>` | Elastic-2.0 (free to use; see [`COMMERCIAL.md`](./COMMERCIAL.md)) |
+| Governance inside your own MCP server code, no extra process | [`@strixgov/mcp-adapter`](https://www.npmjs.com/package/@strixgov/mcp-adapter) | Elastic-2.0 |
+| To check a receipt without trusting Strix | [`@strixgov/verifier`](https://www.npmjs.com/package/@strixgov/verifier) | MIT |
+| Hosted approvals, retention, enterprise features, a pilot | Email `sales@strixgov.com` (person-assisted today; there is no self-serve path from a local install to a hosted tenant) | Commercial |
+
+What this gives you, and what it does not: the proxy decides by tool name and the classification you configure, and records what it decided. It does not read the SQL or message body to infer intent, it covers only the calls routed through it, and a signature authenticates a record without proving the policy was right or that the upstream tool did what it reported.
 
 ```sh
 npm install -g @strixgov/mcp-proxy
 strix-mcp-proxy --config ./proxy-config.json
 ```
+
+### Try it safely first (0.2.5 and later)
+
+A synthetic notes server ships in the package, so you can see the whole loop before routing anything real.
+Nothing leaves your machine and no credential is involved.
+
+```sh
+npm install @strixgov/mcp-proxy
+node node_modules/@strixgov/mcp-proxy/examples/synthetic-server/quickstart.mjs
+```
+
+In about three seconds it shows a classified read passing, a write pausing (the notes file is unchanged while
+it waits), a person approving it so it runs, a second write refused, a call your policy denies never running,
+and the four signed receipts that left. It then prints the `@strixgov/verifier` command that checks them.
+A receipt is evidence of the proxy's recorded decision; it does not by itself prove the downstream server
+executed the action. The notes file change is what shows that in this walkthrough. To write your own
+config, start from `examples/synthetic-server/proxy-config.json`.
+
+### Compatibility, as observed
+
+Only what has been run is marked Observed. Needs Node 20 or later for Guard (18 or later for the proxy alone) and an MCP server your client starts with a command.
+
+| Client or platform | Setup | Transport | Status | Detail |
+|---|---|---|---|---|
+| Claude Code 2.1.330 | Hand-written proxy config via --mcp-config | stdio | Observed | Read allowed; one write held then approved; one write held then refused; receipts verified offline. 2026-11-21, Linux container, Node 22, scripted approver, unsigned file approvals. |
+| Scripted MCP client (SDK 1.29.0) | Guard init, and the synthetic quickstart | stdio | Observed | Guard init output accepted without edits; the quickstart loop runs. 2026-11-05 and 2026-11-22. A script, not a person or a product client. |
+| Claude Code 2.1.330 | Guard init (unsigned approvals) | stdio | Observed | Read allowed; one write held then approved with guard approve; one held then refused with guard deny; receipts verified offline. 2026-11-22, Linux container, Node 22, scripted approver. Signed approvals not exercised. |
+| Claude Desktop | Guard init or hand-written config | stdio | Not tested | Designed for; no run. |
+| Cursor | Guard init or hand-written config | stdio | Not tested | Designed for; no run. |
+| Windows | Guard writes a cmd /c npx entry | stdio | Not tested | Written by design because clients start commands without a shell; no run. |
+| macOS | Any | stdio | Not tested | No run. |
+| Clean machine, cold install | Any | stdio | Not tested | Every run so far was on a build container with the monorepo present. |
+| A person approving at a terminal | Signed approvals | stdio | Not tested | Approvals so far came from a script. |
+| Hosted MCP server over Streamable HTTP: `https://mcp.deepwiki.com/mcp` (public, no credential) | Programmatic `startProxy({ upstream: { url } })`, scripted SDK client | stdio in, HTTPS out | Observed | Three tools listed; one call allowed and answered; authorization receipt and execution outcome both verified with the proxy key. 2026-11-29, Linux container, Node 22. Unreleased code (0.3.0 source), not the npm package. One server, no credential, implementer run. |
+| Hosted MCP servers that need a credential (header sourced from an env var) | Config `upstream.url` + `headers` | stdio in, HTTPS out | Not tested | Exercised only against a local test server on loopback. No vendor server with a credential has been run. |
+| Hosted MCP servers over legacy HTTP+SSE | Any | HTTP | Not supported | Only Streamable HTTP is implemented. |
+| An MCP client that itself connects to a URL | Any | HTTP (proxy listens) | Not supported | The proxy does not listen on HTTP. The client must start the proxy over stdio. |
+
+Real upstream server observed: the published reference filesystem server (`@modelcontextprotocol/server-filesystem`) on a scratch directory, in one Claude Code run on 2026-11-21. Evidence: `docs/evidence/mcp-proxy-real-client-2026-11-21/`. The synthetic notes server shipped for the quickstart is a demonstration, not a real upstream, and shows nothing about any other server. Hosted server observed over Streamable HTTP: `https://mcp.deepwiki.com/mcp`, one scripted run on 2026-11-29 against the unreleased 0.3.0 source (no credential, implementer run); evidence: `docs/evidence/mcp-proxy-http-upstream-2026-11-29/`.
 
 Compared to `@strixgov/mcp-adapter`, which is a library you integrate into
 your own MCP server code: the proxy is a **standalone process** you run in
@@ -29,21 +80,288 @@ For every incoming `callTool`:
 2. **Evaluate** policy — `ALLOW` / `DENY` / `APPROVAL_REQUIRED`.
 3. **Hold** for an approver when policy demands it.
 4. **Execute** via the upstream MCP server (only on `ALLOW`).
-5. **Sign** an Ed25519 receipt — allowed or denied — verifiable against the public JWKS by `@strixgov/verifier`.
+5. **Sign** an Ed25519 receipt — allowed or denied — verifiable offline by `@strixgov/verifier` against the proxy's own public key (`public-jwk.json`).
 
 Tool implementations are untouched. The MCP client (Claude Desktop, mcp-cli,
 IDE integration, your own code) doesn't need to know Strix exists — it just
 spawns this proxy in place of the upstream server.
 
-> **Transport scope (v0.1.x):** the proxy wraps MCP servers that speak
-> the **stdio transport** — the `command` / `args` pattern in
-> `claude_desktop_config.json`. It does **not** intercept HTTP-based
-> hosted MCP servers (e.g. Notion's `https://mcp.notion.com/mcp`
-> Claude Desktop "Connector" pattern). If your MCP server is reachable
-> only over HTTPS, the proxy cannot govern it today; that's
+> **Transport scope.** Versions through 0.2.5 wrap only **stdio** upstreams (the
+> `command` / `args` pattern). Since 0.3.0 the proxy also supports an **HTTP upstream**: the
+> client still starts the proxy over stdio, and the proxy reaches a hosted MCP server over
+> Streamable HTTP (`upstream.url`, see [HTTP upstream](#http-upstream-since-030)).
+>
+> What that does and does not cover: a call governed this way is governed only because the
+> client was pointed at the proxy instead of the vendor URL. A client configured with the
+> vendor URL directly (Claude Desktop's "Add connector" pattern, for example) talks to the
+> vendor and never reaches the proxy. The proxy does not listen on HTTP, does not support
+> legacy HTTP+SSE servers, and does not run an OAuth flow. Preventing a client from reaching
+> the vendor directly is
 > [Posture B](https://github.com/Strixgov/strix/tree/main/docs/architecture/mcp-mode-3-enforcement-v1.md)
-> in the Mode 3 architecture and is deferred to a future release. Use
-> the local stdio version of the upstream MCP server in the meantime.
+> in the Mode 3 architecture and is not built.
+
+## Tool-definition pinning (since 0.3.0)
+
+In the 0.3.0 source (not yet on npm), on by default. The first time the proxy sees a tool it hashes the tool's
+name, description, input schema and annotations. Before every call it re-reads the upstream's
+definitions. If a tool's definition changed since it was pinned:
+
+- `toolPinning: "block"` (default): the tool is hidden from `tools/list`, and a call to it is
+  refused before it reaches the upstream, with a signed DENY receipt (`denialReason:
+  TOOL_DEFINITION_CHANGED`).
+- `"warn"`: the change is reported in the audit stream (`tools.definition_changed`) and the call proceeds.
+- `"off"`: no pinning.
+
+Pins are kept in `<storagePath>/tool-pins.json`, so a change made while the proxy was stopped is
+caught at the next start. To accept a change, restart with `--repin-tools` (or `repinTools: true`).
+
+What it does not cover: the pin is over what the server *says* the tool is, not what its code
+does. The pin file is unsigned, so anyone who can write it can change the pins. The first
+definition the proxy sees is trusted.
+
+Related options: `hideDeniedTools: true` leaves tools that policy always denies out of
+`tools/list` (calling one by name is still refused). `rateLimits` takes
+`{ "<capability id or prefix.*>": { "windowMs": 60000, "max": 10 } }` and refuses calls over the limit.
+
+## Credential scanning (since 0.3.0)
+
+In the 0.3.0 source, on for arguments by default. A policy engine that decides on a tool's name and risk class
+cannot see what a call carries. The proxy therefore also checks the call's content:
+
+- **Arguments (outbound), `secretScanning.arguments`:** `block` (default) refuses a call whose arguments contain
+  a credential-shaped string, before the upstream is contacted, with a signed DENY (`denialReason:
+  SECRET_IN_ARGUMENTS`). `warn` reports it in the audit stream and allows the call. `off` disables the check.
+- **Results (inbound), `secretScanning.results`:** `warn` (default) reports a credential-shaped string in a tool's
+  result and returns the result unchanged. `redact` replaces each match with `[REDACTED:<kind>]` before the client
+  sees it. The signed outcome is recorded over the upstream's answer as received; only the client's copy is
+  rewritten.
+- Formats: AWS access key ids, GitHub tokens (classic and fine-grained), GitLab tokens, Slack tokens, Stripe keys
+  and webhook secrets, Google API keys and OAuth tokens, Anthropic and OpenAI keys, Hugging Face tokens,
+  SendGrid keys, npm tokens, private-key blocks (matched through the END line, or to the end of the text when
+  there is none), JWTs, and `scheme://user:password@host` URLs. Each is matched on a distinctive prefix or
+  marker, to keep false positives rare. A letter or digit directly beside the value means it is part of a
+  longer word and is not matched; an underscore or hyphen counts as a delimiter.
+- In `block` mode the matched text is not put in a receipt, audit event or log: findings carry the kind and the
+  JSON path (a credential used as an object key is masked in the path), and the denial receipt binds the
+  arguments with the credential replaced by its marker. In `warn` and `off` modes the call is sent unchanged: the
+  receipt hashes the real arguments, and an approval request shows them.
+- A value too deep or too large to scan completely is reported as `scan_limit_exceeded`; `block` treats it as a
+  finding, so an argument with more than 10,000 nodes, nesting deeper than 32 levels or a string over 1,000,000
+  characters is refused in `block` mode even when it holds no credential.
+- Error messages from the upstream are scrubbed in the audit stream, and in the client's copy in `redact` mode.
+  Tool names and the actor fields a client puts in `_meta` are recorded as given.
+- Image, audio and binary resource content is base64 and is not decoded: the audit stream records
+  `result.unscanned_content` when a result carries any.
+
+```json
+{ "secretScanning": { "arguments": "block", "results": "redact" } }
+```
+
+What it does not do: it is not data-loss prevention. It does not find a password in prose, a card number,
+personal data, or a secret in a format not listed above, and a clean scan means "no listed format found", not
+"no secret present". A credential that is encoded (base64, hex, URL-encoding), split across fields or interleaved
+with zero-width characters is not matched, so `block` does not stop an agent that deliberately disguises one. In
+`redact` mode, anything past 10,000 nodes or 32 levels of nesting is replaced with `[UNSCANNED:limit]` and a string
+over 1,000,000 characters with `[UNSCANNED:string-too-large]`, so unscanned text is not returned; the audit stream
+reports `scan_limit_exceeded`. A person who must send a credential on purpose sets `arguments` to `warn` or `off`.
+
+## Argument rules (since 0.3.0)
+
+In the 0.3.0 source. `argumentRules` constrains what a call may carry, per tool name (or `*` for every tool):
+
+```json
+{
+  "argumentRules": {
+    "transfer_funds": [
+      { "path": "amount", "max": 500 },
+      { "path": "currency", "in": ["USD", "EUR"] }
+    ],
+    "read_file": [{ "path": "path", "withinPath": "/srv/data" }],
+    "*": [{ "path": "query", "maxLength": 2000 }]
+  }
+}
+```
+
+Each rule has a dot `path` into the arguments and exactly one of `required`, `max`, `min`, `maxLength`, `in`,
+`pattern`, `notPattern`, `withinPath`. A rule on a path that is absent passes (except `required`). A violated rule
+refuses the call before the upstream is contacted, with a signed DENY (`denialReason: ARGUMENT_RULE_VIOLATION`)
+and an error naming the path and rule, never the value. `withinPath` normalizes the string as a POSIX path and
+refuses `..` escapes, backslash tricks, relative paths, NUL bytes and look-alike prefixes (`/srv/database` is not
+inside `/srv/data`).
+
+Rules only tighten: they run in addition to policy and approval and cannot turn a DENY or an approval
+requirement into a pass. They match the upstream's own tool names. A path is a plain dot path: it has no wildcard for array elements
+(`files.0` constrains the first element only), and a key that contains a dot cannot be addressed. A `pattern` or
+`notPattern` is refused at startup if it is longer than 1,000 characters or repeats a group that contains a
+quantifier or an alternation (`(a+)+`, `(a|aa)*`), which can take exponential time on a hostile string. That is a
+heuristic, not a proof: other patterns are not checked for cost (`\d+\d+` is slow on long input), and a rule
+is evaluated on the proxy's single thread, so keep patterns simple. They do not make an unclassified tool safe,
+and a `withinPath` rule does not follow symlinks on the upstream's file system.
+
+## Audit log file (since 0.3.0)
+
+In the 0.3.0 source, off by default. `auditLog: true` (or an absolute file path, or one starting with `~/`) appends every
+audit event the proxy emits once it is running, except the credential-resolution notice at startup, as one JSON line (`{"ts": "...", "kind": "...", "detail": {...}}`) to `<storagePath>/audit.jsonl`, created
+owner-only when the proxy creates it (an existing file keeps its mode, and a symlink at the path is followed), so a
+log shipper can follow the file. `true` needs a `storagePath`; a relative path is refused because it would depend on
+where the client launched the proxy.
+
+```json
+{ "auditLog": true }
+```
+
+It is an operational log, not evidence: it is not signed or chained, a person who can write the file can change it,
+and a failed write prints one warning and does not stop calls. The signed receipts remain the record. It is not
+an OpenTelemetry exporter (that is a separate option, `telemetry`, in 0.3.1).
+
+## Check a config before running it (since 0.3.0)
+
+```sh
+strix-mcp-proxy --validate --config ./proxy-config.json
+```
+
+Reads the config, resolves the capability pack, prints a JSON report of what it would do, and exits 0 (valid) or
+1 (invalid). It opens no network connection of its own and starts no upstream, but resolving `capabilities` imports
+that package's code, so only validate a config whose capability pack you would run. The report names the upstream origin and header names but
+never header values, environment variable names or upstream arguments, and lists warnings: a default policy of
+`ALLOW`, auto-approval, pinning or scanning turned off, no classified capabilities, and any top-level key the
+proxy would silently ignore (a typo in a security setting). The same unknown-key warning is printed at startup; a top-level key that starts with `_` is treated as a
+comment and ignored. `--validate` does not read the environment values behind `fromEnv` headers, but it warns
+when one of those variables is not set in the shell that runs it, because startup refuses a missing one.
+
+## HTTP upstream (since 0.3.0)
+
+In the 0.3.0 source, not in any npm release. Replace `command`/`args` with `url`:
+
+```json
+{
+  "serverId": "deepwiki",
+  "upstream": {
+    "url": "https://mcp.deepwiki.com/mcp",
+    "headers": { "Authorization": { "fromEnv": "UPSTREAM_TOKEN", "prefix": "Bearer " } },
+    "timeoutMs": 60000
+  },
+  "policy": { "default": "DENY", "riskOverrides": { "LOW": "ALLOW", "MEDIUM": "APPROVAL_REQUIRED" } }
+}
+```
+
+Flag form: `strix-mcp-proxy --upstream-url https://mcp.example.com/mcp --upstream-header-env Authorization=UPSTREAM_TOKEN`.
+
+Policy, approvals, receipts and outcomes work exactly as for a stdio upstream. What the HTTP
+leg adds is a set of refusals, each covered by a test that counts requests:
+
+| Refused | How |
+|---|---|
+| Plain `http://` to a remote host | Startup error. `http://` is accepted only for a loopback host. |
+| A username or password in the URL | Startup error. |
+| A literal value for a credential-shaped header (`Authorization`, `Cookie`, anything named like a token, key, secret or password) | Startup error. Use `{ "fromEnv": "VAR" }`. A missing variable is also a startup error. |
+| A request to any origin other than the upstream's (or one listed in `allowedOrigins`) | Refused before it is sent. |
+| Any redirect | `fetch` runs with `redirect: "manual"`; a 3xx is an error and is not followed. |
+| A host that resolves to a private, link-local, loopback (unless the URL itself is loopback) or cloud-metadata address | Refused before it is sent. `allowPrivateNetwork: true` admits private ranges for an upstream inside your network; metadata and link-local stay refused. |
+| A credential echoed in an upstream error | Scrubbed before it reaches the client or the gateway's error event. |
+| A response body over `maxResponseBytes` (default 8 MiB) | Discarded while streaming; the call fails and is signed `FAILED`. The upstream may already have acted. |
+
+A call that is sent but not answered within `timeoutMs` (default 60000) is reported to the
+client as `UPSTREAM_OUTCOME_UNKNOWN` and is **not retried**: the upstream may have acted. The
+signed execution outcome for it reads `FAILED` with `errorCode: EXECUTOR_ERROR`; the frozen
+outcome schema has no "unknown" status, so the distinction lives in the error message and the
+`upstream.outcome_unknown` audit event, not in the signed record. The upstream's origin is
+recorded in the unsigned audit stream (`upstream.connected`), never in a receipt.
+
+Known gap: the address check and the connection resolve the host separately, so a host whose
+DNS answer changes between the two (rebinding) is not fully excluded.
+
+## Scanning and pinning hardening (0.3.1)
+
+Added on top of the 0.3.0 scanning and pinning:
+
+- **Obfuscated credentials.** Detection also runs on a normalised form of each string (compatibility-normalised,
+  with zero-width, soft-hyphen, bidi and other format and control characters removed) and on a best-effort
+  percent-decoded form, so a key with a zero-width character inside it, written in fullwidth letters, or partly
+  percent-encoded is still found. Redaction rewrites the cleaned text, so the output never still holds it.
+- **Split credentials.** The concatenation of every string in a call or result is scanned too. A credential cut
+  across two fields or content items is reported with the path `(split across fields)`; in `redact` mode a result
+  with one is withheld whole rather than half-redacted.
+- **Exact upstream credentials.** A copy of a credential the proxy itself holds for the upstream (header values,
+  secret-looking `upstream.env` values, 10 or more characters) is a finding in any format.
+- **`secretScanning.results: "block"`** withholds any result that contains a credential-shaped string.
+- **Control characters.** ANSI escapes, other control characters and bidirectional overrides are removed from tool
+  descriptions and text results (not image or audio payloads). Opt out: `secretScanning.stripControlCharacters:
+  false` or `--keep-control-characters`.
+- **Pins you cannot read.** In `block` mode a call is also refused (signed DENY `TOOL_DEFINITION_UNVERIFIED`) when
+  the proxy cannot read the upstream's tool list to check the pin. The pin hash covers `title`, `outputSchema`,
+  `icons` and `execution` as well as the description and input schema, and paged tool lists are followed.
+- **`destructiveHint: true`** raises a tool's capability risk to at least HIGH.
+- **Unknown config keys are refused** (`loadConfig` and `--validate`), because a misspelt security setting would
+  otherwise be ignored silently. Keys starting with `_` are comments.
+- **Network upstream checks.** The HTTP upstream address classifier covers IPv4-mapped, NAT64, 6to4, Teredo,
+  zone-id and documentation ranges; an upstream response body that is cut off is reported as an unknown outcome.
+
+Not covered, as before: base64, hex, reversed or homoglyph-substituted keys, and secrets with no recognisable format.
+
+## Call hooks (0.3.1)
+
+In npm 0.3.1 and later (not in 0.3.0). A hooks module checks a call's arguments before it is sent and its
+result before the client sees it: "refunds over 500 are refused", "no paths outside /srv/data",
+"run results through our injection classifier".
+
+```json
+"hooks": { "module": "./strix-hooks.mjs", "failMode": "closed", "timeoutMs": 5000 }
+```
+
+```js
+// strix-hooks.mjs (path relative to the config file)
+export function beforeCall(ctx) {
+  // ctx: { serverId, tool, arguments, capability: { id, risk, mode }, actor: { id, role } }
+  if (ctx.tool === "refund" && ctx.arguments.amount > 500) return { action: "deny", reason: "over 500" };
+  return { action: "allow" }; // or { action: "modify", arguments: {...} }
+}
+export async function afterCall(ctx, result) {
+  return { action: "allow" }; // or { action: "deny", reason } / { action: "modify", result }
+}
+```
+
+- A before-hook denial is refused before the upstream, with a signed DENY (`HOOK_DENIED`).
+- Modified arguments are what policy evaluates, the receipt binds and the upstream receives.
+- A hook that throws, times out or returns an unrecognised verdict is a failure. With
+  `failMode: "closed"` (default) the call is refused (`HOOK_FAILED`) or the result withheld; with
+  `"open"` it proceeds and the failure is reported.
+- A hook cannot turn a policy DENY into an ALLOW: governance still evaluates the call afterwards.
+- An after-hook runs after the upstream acted. Withholding a result does not undo anything.
+- The module runs inside the proxy with the proxy's privileges. Treat it like the upstream command.
+
+## Identity
+
+Without `STRIX_TRUSTED_ACTOR_ID`, the actor recorded in receipts is whatever the client puts in
+`_meta.strix_actor_id`. Set `STRIX_TRUSTED_ACTOR_ID` (and optionally `STRIX_TRUSTED_ACTOR_ROLE`) for a fixed
+workload identity, and `STRIX_REQUIRE_TRUSTED_IDENTITY=true` to reject client-only claims. `perActor` rate
+limits only bound a caller when the identity is trusted (the proxy logs `rate_limits.untrusted_actor`
+otherwise). A stdio upstream does not inherit any `STRIX_*` variable.
+
+## Tool annotations (0.3.1)
+
+A tool whose definition says `destructiveHint: true` is never classified below HIGH, whatever the
+companion pack or default classifier said, so it follows your HIGH policy (approval or deny). This only
+escalates; an upstream claiming `readOnlyHint` or `destructiveHint: false` changes nothing. Annotations
+are part of the pinned definition, so they cannot be edited after first sight without a refusal.
+
+## OpenTelemetry export (0.3.1)
+
+`/v1/traces` is appended to `otlpEndpoint` unless already present. Send one span per signed receipt and one per execution outcome to an OTLP/HTTP collector:
+
+```json
+"telemetry": {
+  "otlpEndpoint": "https://collector.example.com",
+  "serviceName": "strix-mcp-proxy",
+  "headers": { "authorization": { "fromEnv": "OTEL_AUTH_HEADER" } }
+}
+```
+
+Spans carry identifiers and hashes only (receipt/outcome id, capability, decision, risk, execution
+status, invocation and result hashes, key id), never arguments, results or credentials. Header values are
+read from the environment. Export is best-effort: a collector outage is audited and dropped (3 s timeout,
+no retry, bounded queue) and never affects a call. The receipt is still the evidence; a span is a
+convenience copy pointing at it.
 
 ## 5-line integration (Claude Desktop)
 
@@ -133,7 +451,7 @@ for a complete example.
 
 ### Where the upstream's secrets should live
 
-v0.1.x does **no env-var substitution inside the config file** — there
+The proxy does **no env-var substitution inside the config file** — there
 is no `${NOTION_TOKEN}` template syntax. Two supported patterns for
 upstream secrets:
 
@@ -231,22 +549,34 @@ Run `strix-mcp-proxy --help` for the full flag list.
 
 ## What ships with the proxy
 
-| Feature | v0.1.x (shipped) | v0.2.0 (planned) |
+| Feature | Shipped through 0.2.x | Not built (no date committed) |
 |---|---|---|
 | MCP stdio transport (consumer side) | ✓ | — |
 | MCP stdio transport (upstream side) | ✓ | — |
-| MCP HTTP transport (either side) | — | ✓ |
+| MCP Streamable HTTP transport, upstream side (proxy reaches a hosted server) | since 0.3.0 | — |
+| MCP HTTP transport, consumer side (proxy listens on HTTP) | — | planned |
+| Legacy HTTP+SSE upstreams, OAuth for upstreams | — | planned |
+| Tool-definition pinning (refuse a tool whose description or schema changed) | since 0.3.0, on by default (`toolPinning: "block"`) | — |
+| Hide always-denied tools from `tools/list` | since 0.3.0: opt-in `hideDeniedTools: true` | — |
+| Rate limits per capability from config (`rateLimits`) | since 0.3.0 | — |
+| Credential scanning of arguments (refuse) and results (report or redact) | since 0.3.0, arguments on by default (`secretScanning.arguments: "block"`) | — |
+| Argument rules per tool (`argumentRules`) | since 0.3.0 | — |
+| `--validate` config dry run | since 0.3.0 | — |
+| Append-only JSONL audit log file (`auditLog`) | since 0.3.0 | — |
+| OpenTelemetry export (0.3.1) | in npm 0.3.1 and later | — |
+| Upstream OAuth, signed pin file | — | planned |
+| Personal-data (PII) detection, secrets in unlisted formats | — | planned |
 | Companion-pack classification | ✓ | — |
 | Heuristic fallback for unknown tools | ✓ | — |
 | Fail-closed default policy | ✓ | — |
 | Per-capability rules + risk overrides | ✓ | — |
 | Approval gate (any approver implementation) | ✓ | — |
 | Local-mode signed receipts (in-memory or JSONL) | ✓ | — |
-| Connected mode (sync receipts to `strixgov.com`) | ✓ programmatic only via `startProxy({ connectedMode })` | ✓ JSON config |
+| Connected mode (sync receipts to `strixgov.com`) | ✓ programmatic only via `startProxy({ connectedMode })` | JSON config: planned |
 | Mode 1 (Observed) | ✓ | — |
-| Mode 2 (Approval-Gated) | ✓ | — |
-| **Mode 3 (Capability-Enforced) — `execution_authorization_v1` token mint + transport** | — | ✓ |
-| **Posture B reference impl (HTTP outbound enforcement)** | — | ✓ |
+| Mode 2 (Approval-Gated) | ✓ (file approvals can require an Ed25519-signed response from a listed approver key, 0.2.3+) | — |
+| **Mode 3 (Capability-Enforced) — `execution_authorization_v1` token mint + transport** | — | planned |
+| **Posture B reference impl (HTTP outbound enforcement)** | — | planned |
 
 See [`docs/strategy/mcp-mode-ladder-v1.md`](https://github.com/Strixgov/strix/tree/main/docs/strategy/mcp-mode-ladder-v1.md)
 for the framing of Mode 1 / 2 / 3 and the exact public claim available
@@ -255,21 +585,22 @@ at each enforcement strength.
 ## The upgrade path to Mode 3
 
 Mode 3 — Capability-Enforced — is the upgrade, not a rewrite. The
-v0.1.x proxy already routes every outbound call through a single
-`buildUpstreamIface()` seam in `src/proxy.mjs`. In v0.2.0 a new option
-(`mode: "enforced"`) will wrap that seam with the
+proxy already routes every outbound call through a single
+`buildUpstreamIface()` seam in `src/proxy.mjs`. A future option
+(`mode: "enforced"`, **not implemented in any released version, including
+0.2.4**) is intended to wrap that seam with the
 `execution_authorization_v1` token mint + transport step per
 [`docs/architecture/mcp-mode-3-enforcement-v1.md`](https://github.com/Strixgov/strix/tree/main/docs/architecture/mcp-mode-3-enforcement-v1.md).
 
-Operators turn on Mode 3 by adding `"mode": "enforced"` to the config
-file. Upstream MCP servers that opt in to validation (via
+Once built, operators would turn on Mode 3 by adding `"mode": "enforced"`
+to the config file, and upstream MCP servers that opt in to validation (via
 [`@strixgov/mcp-token-validator`](https://www.npmjs.com/package/@strixgov/mcp-token-validator))
-refuse to act on sensitive tools unless the token is present.
+would refuse to act on sensitive tools unless the token is present.
 
 The cryptographic primitive is already shipped — see
 [`@strixgov/mcp-token-validator`](https://www.npmjs.com/package/@strixgov/mcp-token-validator).
-v0.1.x of the proxy does not mint these tokens yet; what it does is
-make sure the *seam* exists so v0.2.0 plugs in cleanly.
+The proxy does not mint these tokens today; what it does is
+make sure the *seam* exists so the step can be added without a rewrite.
 
 ## Listening to receipts (programmatic embedding)
 
@@ -371,17 +702,18 @@ keys are strictly better in every dimension that isn't a one-off demo.
   the library; the proxy is the standalone process. They share the
   same governance core (`@strixgov/tool-gateway`) and produce
   byte-identical receipts.
-- **Not an interceptor of HTTP-transport MCP servers.** v0.1.x wraps
-  the stdio transport only. Hosted HTTP MCP servers (the Claude
-  Desktop "Add Connector" URL pattern, e.g.
-  `https://mcp.notion.com/mcp`) are not in scope — the client talks
-  to them over HTTPS directly and no local process exists to wrap.
-  Use the upstream's local stdio server in the meantime; the
-  HTTP-transport story is Posture B in
-  [`docs/architecture/mcp-mode-3-enforcement-v1.md`](https://github.com/Strixgov/strix/tree/main/docs/architecture/mcp-mode-3-enforcement-v1.md).
-- **Not Mode 3 today.** v0.1.x ships Mode 1 + Mode 2. Mode 3
-  enforcement is the v0.2.0 upgrade path, designed for, but not
-  implemented in, this release.
+- **Not an interceptor of HTTP-transport MCP servers.** The
+  HTTP upstream (since 0.3.0) lets the proxy *call* a hosted server on the client's
+  behalf. It does not intercept a client that connects to the hosted
+  URL itself (the Claude Desktop "Add Connector" pattern, e.g.
+  `https://mcp.notion.com/mcp`): that traffic never passes through the
+  proxy. Stopping it is Posture B in
+  [`docs/architecture/mcp-mode-3-enforcement-v1.md`](https://github.com/Strixgov/strix/tree/main/docs/architecture/mcp-mode-3-enforcement-v1.md),
+  which is not built.
+- **Not Mode 3 today.** Releases through 0.2.5 ship Mode 1 + Mode 2.
+  Mode 3 enforcement was first sketched as a 0.2.0 item and has not
+  shipped; it is designed for, not implemented, and carries no date.
+  Do not describe the proxy as capability-enforced.
 - **Not a credential vault.** Upstream tokens (`NOTION_TOKEN`,
   `GITHUB_TOKEN`, etc.) flow through `process.env` or
   `upstream.env` and reach the upstream MCP server as-is. The
@@ -419,7 +751,7 @@ posture, including:
 - **Process model** — what happens on crash / mid-approval / disk
   full. Fail-closed at every boundary; the proxy will not start
   without a loadable signing key.
-- **Multi-tenant boundary** — single-tenant by design in v0.1.x;
+- **Multi-tenant boundary** — single-tenant by design through 0.2.x;
   run one proxy process per tenant for isolation.
 - **What the proxy does NOT govern** — out-of-wrapper traffic, the
   agent's internal state, the upstream's own argument handling
@@ -451,5 +783,5 @@ this license boundary.
 
 ## Requirements
 
-- Node.js ≥ 18
+- Node.js ≥ 18 for this package (`@strixgov/guard`, which configures it, needs ≥ 20)
 - An upstream MCP server (stdio transport)

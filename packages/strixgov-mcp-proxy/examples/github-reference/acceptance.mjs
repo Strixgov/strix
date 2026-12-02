@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -224,6 +225,12 @@ async function waitSettled(promise) {
   ]);
 }
 
+
+// Labels are derived from the INSTALLED packages, never hard-coded (a stale hard-coded label once named verifier 1.24.1 beside an installed 1.25.0).
+function installedVersion(name) {
+  return JSON.parse(readFileSync(path.join(CONSUMER, "node_modules", ...name.split("/"), "package.json"), "utf8")).version;
+}
+
 async function packageVersions() {
   const names = [
     "@modelcontextprotocol/sdk",
@@ -355,7 +362,7 @@ async function writeEvidenceFiles({ storagePath, firstKid, lastKid, policyBundle
       "Published MCP proxy does not wire Mode-3 execution authorization.",
       "The GitHub merge PEP is source-reference-only and has no production caller.",
       "Official GitHub MCP merge input lacks an atomic head-SHA precondition.",
-      "Current published verifier is 1.24.1; repository candidate 1.24.2 is unpublished.",
+      `Verifier under test is the installed published artifact ${installedVersion("@strixgov/verifier")}; repository source is not substituted.`,
       "Gateway is in-process; a separate service outage is not applicable to this demo topology.",
     ],
   }, null, 2)}\n`);
@@ -627,7 +634,7 @@ async function main() {
         guardApproval: guardConfig.policy,
       },
     });
-    record("GH-10", "PASS_TAMPER_DETECTED", "published verifier 1.24.1 accepted the intact chain and rejected the altered signature");
+    record("GH-10", "PASS_TAMPER_DETECTED", `published verifier ${installedVersion("@strixgov/verifier")} accepted the intact chain and rejected the altered signature`);
   } finally {
     if (initial) await initial.close();
     await fs.rm(runtimeRoot, { recursive: true, force: true });
@@ -650,7 +657,7 @@ async function main() {
       "Published MCP proxy does not wire Mode-3 execution authorization.",
       "The GitHub merge PEP is source-reference-only and has no production caller.",
       "Official GitHub MCP merge input lacks an atomic head-SHA precondition.",
-      "Current published verifier is 1.24.1; repository candidate 1.24.2 is unpublished.",
+      `Verifier under test is the installed published artifact ${installedVersion("@strixgov/verifier")}; repository source is not substituted.`,
       "Gateway is in-process; a separate service outage is not applicable to this demo topology.",
     ],
   }, null, 2)}\n`);

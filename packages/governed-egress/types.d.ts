@@ -1195,6 +1195,8 @@ export interface EgressDecisionDTO {
   tenantId: string;
   tokenRedeemed: boolean;
   actionParams: Record<string, unknown> | null;
+  /** The proposing principal. Optional; rides on the authority as `principal` so refusals can name who asked. Not part of the commitment. */
+  createdBy?: string | null;
 }
 
 export interface EgressAuthority {
@@ -1211,6 +1213,8 @@ export interface EgressAuthority {
   readonly purpose: string;
   readonly initialClassification: string;
   readonly releasedClassification: string;
+  /** Present only when the decision named a proposing principal. Outside the commitment. */
+  readonly principal?: string;
 }
 
 export function bindDecisionToEgressAuthority(input: {

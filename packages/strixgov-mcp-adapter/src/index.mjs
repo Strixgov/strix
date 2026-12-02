@@ -128,11 +128,15 @@ export function governMCPServer(tools, opts = {}) {
     signingKey: opts.keyRing ? undefined : initialSigningKey,
     keyRing: opts.keyRing,
     storage,
-    policy,
+    // The gateway reads rate limits from `policy.rateLimits` only. Through
+    // 0.1.5 this passed them as a top-level `rateLimits` option, which the
+    // gateway never read, so configured limits were silently not applied.
+    // computePolicyVersion hashes rules/riskOverrides/default only, so this
+    // does not change any receipt's policyVersion.
+    policy: opts.rateLimits ? { ...policy, rateLimits: opts.rateLimits } : policy,
     capabilities,
     approval: opts.approval ?? { enabled: false },
     connectedMode: connectedMode ?? undefined,
-    rateLimits: opts.rateLimits,
     tenantId:
       connectedMode?.tenantId ??
       opts.tenantId ??

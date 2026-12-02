@@ -162,3 +162,13 @@ test("init fails loudly on a missing or serverless config", async () => {
     await fs.rm(f.dir, { recursive: true, force: true });
   }
 });
+
+test("the generated policy never silently allows beyond LOW-risk reads, and never allows on an unclassified server", () => {
+  const paths = guardPaths("/tmp/guard-policy-pin");
+  const mk = (id, entry) => buildProxyConfig({ serverId: id, entry, paths });
+  const known = mk("notion", { command: "npx", args: ["-y", "@notionhq/notion-mcp-server"] });
+  assert.deepEqual(known.policy, { default: "APPROVAL_REQUIRED", riskOverrides: { LOW: "ALLOW" } });
+  const unknown = mk("some-unlisted-server", { command: "/usr/bin/some-unlisted-binary", args: [] });
+  assert.deepEqual(unknown.policy, { default: "APPROVAL_REQUIRED" });
+  assert.deepEqual(unknown.capabilities, []);
+});
