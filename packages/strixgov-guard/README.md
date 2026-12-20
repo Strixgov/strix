@@ -1,5 +1,9 @@
 # @strixgov/guard
 
+[![Strix Governance Guard — Glama directory score](https://glama.ai/mcp/servers/Strixgov/strix/badges/score.svg)](https://glama.ai/mcp/servers/Strixgov/strix)
+
+[Glama directory listing](https://glama.ai/mcp/servers/Strixgov/strix) — local-only discovery. The badge reflects Glama's directory grades, not a security certification or hosted deployment. No Glama-managed release or third-party managed hosting is authorized. Guard governs MCP tool calls, not the separate Governed Egress data-release product.
+
 **The seatbelt for MCP agents.** One command wraps the MCP servers your
 AI agent already uses with Strix execution control: reads pass, writes
 block until a human approves, and every action produces a signed,
