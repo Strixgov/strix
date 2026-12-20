@@ -16,6 +16,29 @@ upstream in the Strix monorepo and synchronizes here at release time.
 See [MIRROR.md](MIRROR.md) for the model and [CONTRIBUTING.md](CONTRIBUTING.md)
 for how changes flow.
 
+## Strix Governance Guard — local MCP execution control
+
+[![Strix Governance Guard — Glama directory score](https://glama.ai/mcp/servers/Strixgov/strix/badges/score.svg)](https://glama.ai/mcp/servers/Strixgov/strix)
+
+The [Glama directory listing](https://glama.ai/mcp/servers/Strixgov/strix) is for
+[`@strixgov/guard`](packages/strixgov-guard/), a local CLI that wraps configured
+MCP servers through `@strixgov/mcp-proxy`. Classified low-risk reads can pass;
+other calls require human approval by default, and decisions on the proxied
+path produce signed, independently verifiable receipts. Unknown servers require
+approval until classified. Direct API calls and unwrapped routes remain outside
+Guard's coverage.
+
+Install locally with Node.js 20+ using `npx @strixgov/guard init` (backs up and
+updates your MCP client configuration). See the [Guard setup and coverage guide](packages/strixgov-guard/README.md).
+
+The badge links to directory discovery and reflects Glama's own listing grades;
+it is not a certification of execution security, complete route coverage, or
+managed deployment. This listing is local-only: no Glama-managed release or
+third-party managed hosting is authorized. Guard is MIT-licensed; the MCP proxy
+it configures is Elastic-2.0. See [licensing](LICENSING_BOUNDARY.md) for boundaries.
+
+Governed Egress is a separate data-release product, not a Guard integration.
+
 ## Packages
 
 | Package | What it is | npm |
