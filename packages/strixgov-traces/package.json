@@ -1,0 +1,43 @@
+{
+  "name": "@strixgov/traces",
+  "version": "0.1.0",
+  "description": "Turn the signed receipts a Strix Guard or MCP Proxy already writes into one report another person can check for themselves, offline.",
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "type": "module",
+  "bin": {
+    "strix-traces": "bin/strix-traces.mjs"
+  },
+  "files": [
+    "bin/",
+    "dist/",
+    "demo/",
+    "scripts/run-tests.mjs",
+    "test/",
+    "README.md",
+    "CHANGELOG.md",
+    "SECURITY.md",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "prepack": "node scripts/build.mjs",
+    "test": "node scripts/run-tests.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "@noble/ed25519": "2.3.0",
+    "@noble/hashes": "1.8.0",
+    "esbuild": "0.28.1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Strixgov/strix",
+    "directory": "packages/strixgov-traces"
+  }
+}

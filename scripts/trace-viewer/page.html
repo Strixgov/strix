@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src '__SCRIPT_HASH__'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Strix Trace check</title>
+<style>
+:root{--bg:#fff;--fg:#14202e;--mut:#51606f;--bad:#a4161a;--line:#d6dde4;--act:#0b5cad;--panel:#f5f7f9}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1720;--fg:#e6edf3;--mut:#9aa7b4;--bad:#ff7b72;--line:#2a3745;--act:#6cb6ff;--panel:#16212c;color-scheme:dark}}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif;margin:0;padding:24px 16px}
+main{max-width:792px;margin:0 auto}
+h1{font-size:1.4rem;margin:0 0 .4rem}
+.drop{border:1px dashed var(--mut);background:var(--panel);padding:16px;margin:16px 0}
+label{display:block;font-weight:600}
+input{display:block;margin:6px 0 0;max-width:100%;font:inherit}
+input:focus-visible{outline:2px solid var(--act);outline-offset:2px}
+.hint{color:var(--mut);font-size:.9rem;margin:.4rem 0 0}
+#status{min-height:1.5em;font-weight:600}
+.bad{color:var(--bad)}
+iframe{width:100%;height:78vh;min-height:320px;border:1px solid var(--line);background:var(--bg)}
+</style>
+</head>
+<body>
+<main>
+<h1>Check a trace</h1>
+<p>Choose a trace pack folder. This page checks every signature here, in your browser. It has no network access, so nothing you choose leaves this device.</p>
+<p>Use a copy of this page you got yourself. If it came in the same folder as the records, the sender could have changed it.</p>
+<div class="drop">
+<label for="pick">Trace pack folder</label>
+<input id="pick" type="file" webkitdirectory multiple>
+<p class="hint">Or drop the folder anywhere on this page.</p>
+</div>
+<div class="drop">
+<label for="keys">Public keys you already trust (optional)</label>
+<input id="keys" type="file" accept=".json,application/json">
+<p class="hint">Without this, the check uses the keys that came with the pack, which its author chose.</p>
+</div>
+<div class="drop">
+<label for="issuers">Outside issuers you accept (optional)</label>
+<input id="issuers" type="file" accept=".json,application/json">
+<p class="hint">An outside issuer’s approval counts only if you supply both this list and your own keys above. A list inside the pack is never used.</p>
+</div>
+<p id="status" role="status"></p>
+<iframe id="report" title="Trace report" sandbox="allow-same-origin" hidden></iframe>
+</main>
+<script>__SCRIPT__</script>
+</body>
+</html>

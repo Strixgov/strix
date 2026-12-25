@@ -1,0 +1,6 @@
+{
+  "kty": "OKP",
+  "crv": "Ed25519",
+  "kid": "demo-support-desk",
+  "x": "ZZe80R9UxMtvl8yuivOAq_z2oPGCljrYYVswLS7D37E"
+}
