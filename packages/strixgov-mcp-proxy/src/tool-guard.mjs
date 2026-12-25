@@ -215,11 +215,15 @@ export function createToolPinStore(opts = {}) {
 }
 
 /**
- * Resolve the capability for a tool exactly the way @strixgov/mcp-adapter
- * does (pack id, then bare name, then heuristic), so the proxy's preview and
- * denial receipts name the same capability a real call would.
+ * Resolve the capability for a tool: pack id, then bare name, then the name
+ * heuristic. Real calls, previews and denial receipts all use this one
+ * function (it is passed to @strixgov/mcp-adapter as `classify`).
+ *
+ * `classifiedReadsOnly`: LOW is kept only for a tool the capability list names
+ * with mode READ. A guess from the name (`search_and_replace` starts with
+ * "search") and a LOW tool that writes both become MEDIUM.
  */
-export function createCapabilityResolver(capabilities, serverId) {
+export function createCapabilityResolver(capabilities, serverId, { classifiedReadsOnly = false } = {}) {
   const byFullId = new Map();
   const byName = new Map();
   for (const cap of Array.isArray(capabilities) ? capabilities : []) {
@@ -230,10 +234,11 @@ export function createCapabilityResolver(capabilities, serverId) {
   }
   const RANK = { LOW: 0, MEDIUM: 1, HIGH: 2, CRITICAL: 3 };
   return (tool) => {
-    const cap =
-      byFullId.get(`mcp.${serverId}.${tool.name}`) ??
-      byName.get(tool.name) ??
-      classifyMcpTool({ ...tool, serverId });
+    const listed = byFullId.get(`mcp.${serverId}.${tool.name}`) ?? byName.get(tool.name);
+    let cap = listed ?? classifyMcpTool({ ...tool, serverId });
+    if (classifiedReadsOnly && cap.risk === "LOW" && !(listed && cap.mode === "READ")) {
+      cap = { ...cap, risk: "MEDIUM", mode: listed ? cap.mode : "EXECUTE" };
+    }
     // A tool that says it is destructive is never classified below HIGH.
     // Escalate only: an annotation is the upstream's own claim, so it can
     // make the policy stricter but never relax a classification. The

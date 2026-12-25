@@ -83,13 +83,15 @@ export interface ProxyOptions {
   toolPinning?: "block" | "warn" | "off";
   repinTools?: boolean;
   hideDeniedTools?: boolean;
+  /** Keep LOW only for tools the capability list names with mode READ; everything else is at least MEDIUM. */
+  classifiedReadsOnly?: boolean;
   rateLimits?: Record<string, { windowMs: number; max: number; perActor?: boolean }>;
   secretScanning?: false | SecretScanningOptions;
   argumentRules?: Record<string, ArgumentRule[]>;
   /** Append every audit event as one JSON line: true = <storagePath>/audit.jsonl, or a file path. */
   auditLog?: boolean | string;
   signingKey?: object;
-  connectedMode?: { kernelUrl: string; apiKey: string; tenantId: string };
+  connectedMode?: false | { kernelUrl: string; apiKey: string; tenantId: string };
   onReceipt?: (receipt: object) => void;
   onAudit?: (event: { kind: string; detail: object }) => void;
   transport?: { kind: "stdio" } | { kind: "test"; [k: string]: unknown };
@@ -111,6 +113,9 @@ export interface ProxyConfigFile {
   keyPath?: string;
   toolPinning?: ProxyOptions["toolPinning"];
   hideDeniedTools?: boolean;
+  classifiedReadsOnly?: boolean;
+  /** Only `false` is accepted: never copy receipts to a hosted Strix, whatever the environment says. */
+  connectedMode?: false;
   repinTools?: boolean;
   rateLimits?: ProxyOptions["rateLimits"];
   secretScanning?: ProxyOptions["secretScanning"];

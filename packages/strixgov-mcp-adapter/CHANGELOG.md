@@ -5,6 +5,13 @@ All notable changes to `@strixgov/mcp-adapter` are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.7] - 2026-12-24
+
+### Added
+- `classify(tool)` option: replaces the built-in classification (pack id, bare name, name heuristic). It receives the
+  tool as `listTools` returned it, annotations included. Without it nothing changes. `@strixgov/mcp-proxy` 0.3.3 uses
+  it so that one classifier decides both what a call needs and what a denial receipt says.
+
 ## [0.1.6] - 2026-12-02
 
 ### Fixed

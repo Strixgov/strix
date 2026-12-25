@@ -228,24 +228,26 @@ export class Gateway extends EventEmitter {
     let receipt;
     try {
       await prev;
-      const last = await this.storage.lastReceipt();
-      const previousChainHash = last?.proofChainHash ?? GENESIS_PROOF_CHAIN_HASH;
-      receipt = issueReceipt({
-        invocation: args.invocation,
-        capability: args.capability,
-        decision: "DENY",
-        previousChainHash,
-        signingKey: this.signingKey,
-        toolName: this.toolName,
-        approval: { approved: false, reason: "USER_DENIED" },
-        policyVersion: this.policyVersion,
-        tenantId: this.tenantId,
-        environment: this.environment,
-        denialReason: args.reason,
+      await this._withChainLock(async () => {
+        const last = await this.storage.lastReceipt();
+        const previousChainHash = last?.proofChainHash ?? GENESIS_PROOF_CHAIN_HASH;
+        receipt = issueReceipt({
+          invocation: args.invocation,
+          capability: args.capability,
+          decision: "DENY",
+          previousChainHash,
+          signingKey: this.signingKey,
+          toolName: this.toolName,
+          approval: { approved: false, reason: "USER_DENIED" },
+          policyVersion: this.policyVersion,
+          tenantId: this.tenantId,
+          environment: this.environment,
+          denialReason: args.reason,
+        });
+        receipt.approvalReason = "USER_DENIED";
+        receipt.tool = this.toolName;
+        await this.storage.appendReceipt(receipt);
       });
-      receipt.approvalReason = "USER_DENIED";
-      receipt.tool = this.toolName;
-      await this.storage.appendReceipt(receipt);
     } finally {
       release();
     }
@@ -278,37 +280,44 @@ export class Gateway extends EventEmitter {
     let snapshot;
     try {
       await prev;
-      const last = await this.storage.lastReceipt();
-      if (!last) {
-        throw new Error(
-          "Gateway.rotateKey: cannot rotate before any receipts exist (genesis chain)",
-        );
-      }
-      const previousKey = this.signingKey;
-      const { current } = await this.keyRing.rotate(opts);
-      const newKey = {
-        kid: current.kid,
-        privateKey: current.privateKey,
-        publicKey: current.publicKey,
-        publicKeyJwk: current.publicKeyJwk,
-      };
-      snapshot = issueSnapshot({
-        previousKey,
-        newKey,
-        lastReceiptId: last.receiptId,
-        lastProofChainHash: last.proofChainHash,
-        policyVersion: this.policyVersion,
-        tenantId: this.tenantId,
-        environment: this.environment,
+      await this._withChainLock(async () => {
+        const last = await this.storage.lastReceipt();
+        if (!last) {
+          throw new Error(
+            "Gateway.rotateKey: cannot rotate before any receipts exist (genesis chain)",
+          );
+        }
+        const previousKey = this.signingKey;
+        const { current } = await this.keyRing.rotate(opts);
+        const newKey = {
+          kid: current.kid,
+          privateKey: current.privateKey,
+          publicKey: current.publicKey,
+          publicKeyJwk: current.publicKeyJwk,
+        };
+        snapshot = issueSnapshot({
+          previousKey,
+          newKey,
+          lastReceiptId: last.receiptId,
+          lastProofChainHash: last.proofChainHash,
+          policyVersion: this.policyVersion,
+          tenantId: this.tenantId,
+          environment: this.environment,
+        });
+        await this.storage.appendSnapshot(snapshot);
+        this.signingKey = newKey;
       });
-      await this.storage.appendSnapshot(snapshot);
-      this.signingKey = newKey;
     } finally {
       release();
     }
     this._safeEmit("rotation", { snapshot });
     this._fireAndForgetSync("snapshot", snapshot);
     return snapshot;
+  }
+
+  /** Hold the storage's cross-process chain lock, if it has one. */
+  _withChainLock(fn) {
+    return typeof this.storage.withChainLock === "function" ? this.storage.withChainLock(fn) : fn();
   }
 
   /**
@@ -468,22 +477,24 @@ export class Gateway extends EventEmitter {
     let receipt;
     try {
       await prev;
-      const last = await this.storage.lastReceipt();
-      const previousChainHash = last?.proofChainHash ?? GENESIS_PROOF_CHAIN_HASH;
-      receipt = issueReceipt({
-        invocation,
-        capability: cap,
-        decision: finalDecision,
-        previousChainHash,
-        signingKey: this.signingKey,
-        toolName: this.toolName,
-        approval,
-        policyVersion: this.policyVersion,
-        tenantId: this.tenantId,
-        environment: this.environment,
-        denialReason: finalDecision === "DENY" ? (denialReason ?? "DENIED") : undefined,
+      await this._withChainLock(async () => {
+        const last = await this.storage.lastReceipt();
+        const previousChainHash = last?.proofChainHash ?? GENESIS_PROOF_CHAIN_HASH;
+        receipt = issueReceipt({
+          invocation,
+          capability: cap,
+          decision: finalDecision,
+          previousChainHash,
+          signingKey: this.signingKey,
+          toolName: this.toolName,
+          approval,
+          policyVersion: this.policyVersion,
+          tenantId: this.tenantId,
+          environment: this.environment,
+          denialReason: finalDecision === "DENY" ? (denialReason ?? "DENIED") : undefined,
+        });
+        await this.storage.appendReceipt(receipt);
       });
-      await this.storage.appendReceipt(receipt);
     } finally {
       release();
     }

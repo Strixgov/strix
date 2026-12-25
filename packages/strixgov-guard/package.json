@@ -1,6 +1,6 @@
 {
   "name": "@strixgov/guard",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "The seatbelt for MCP agents — one command wraps your MCP servers with Strix governance: writes wait for an approval, reads pass, every action produces a signed receipt.",
   "license": "MIT",
   "type": "module",
@@ -26,7 +26,8 @@
     "node": ">=20"
   },
   "scripts": {
-    "test": "node scripts/run-tests.mjs"
+    "test": "node scripts/run-tests.mjs",
+    "prepublishOnly": "node scripts/check-release.mjs"
   },
   "keywords": [
     "mcp",

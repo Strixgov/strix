@@ -159,7 +159,9 @@ test("re-running init re-points entries an older Guard wrote at the new pinned p
   const r = await runInit({ config: cfg, env: e.env, unsignedApprovals: true, log: () => {}, auditConfigs: [] });
   assert.equal(r.upgraded, 1);
   const after = JSON.parse(await fs.readFile(cfg, "utf8")).mcpServers;
-  assert.deepEqual(after.a.args, ["-y", `@strixgov/mcp-proxy@${PROXY_VERSION}`, "--config", proxyCfgPath]);
+  // Windows cannot spawn npx directly, so the entry goes through cmd /c there.
+  const viaCmd = process.platform === "win32" ? ["/c", "npx"] : [];
+  assert.deepEqual(after.a.args, [...viaCmd, "-y", `@strixgov/mcp-proxy@${PROXY_VERSION}`, "--config", proxyCfgPath]);
   assert.deepEqual(after.foreign, c.mcpServers.foreign, "an entry pointing outside the Guard home is not changed");
   assert.equal(await fs.readFile(proxyCfgPath, "utf8"), proxyCfgBefore, "proxy config untouched");
   const again = await runInit({ config: cfg, env: e.env, unsignedApprovals: true, log: () => {}, auditConfigs: [] });

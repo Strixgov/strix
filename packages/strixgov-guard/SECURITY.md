@@ -34,10 +34,16 @@ shown, within ten minutes. An agent that can write files as your user cannot
 forge that approval by writing a response file; the proxy records the refusal
 as `APPROVAL_UNSIGNED`.
 
+Everything shown for approval is text the agent wrote. Control and invisible
+characters are printed as escapes, and no argument is left out. The actor name
+is the agent's own claim.
+
 It does **not** protect against:
 
 - a process that can edit `~/.strix-guard/servers/*.json` (and restart the proxy),
   which can replace the trusted public key or turn signing off;
+- a server that is not what its name says: a pack is chosen by a word in the
+  server's name or package, and its named reads then run without asking;
 - an offline guess of a weak passphrase against `approver/key.enc.json`;
 - a client or script that starts the MCP server directly, or uses the same
   credentials outside MCP. Guard governs only calls that pass through the proxy;
@@ -47,8 +53,12 @@ It does **not** protect against:
   agent as a different OS user or in a container that cannot reach
   `~/.strix-guard`.
 
-With `--unsigned-approvals`, any process running as your user can approve by
+With `init --unsigned-approvals`, any process running as your user can approve by
 writing a file, and the recorded approver name is whatever that file says.
+The Guard CLI requires the additional explicit `approve <requestId> --unsigned-approvals`
+opt-out for each unsigned development approval; it will not silently fall back
+when the signing key is missing. This is a CLI guardrail, **not** protection
+against direct response-file writes or alternate credential paths.
 
 ## Supply chain
 

@@ -67,6 +67,10 @@ export function loadConnectedModeFromEnv() {
  * Client-provided actor metadata is never able to override a fixed or
  * transport-authenticated identity. NVIDIA NOOA/OpenShell profiles set
  * STRIX_REQUIRE_TRUSTED_IDENTITY=true and provide a workload identity.
+ *
+ * `opts.classify(tool)` replaces the built-in classification (pack id, bare
+ * name, name heuristic). It receives whatever the server's listTools returned
+ * for the tool, annotations included, and must return a ToolCapability.
  */
 export function governMCPServer(tools, opts = {}) {
   const serverId = opts.serverId ?? "default";
@@ -149,6 +153,7 @@ export function governMCPServer(tools, opts = {}) {
   const serverIface = _buildServerIface(tools, serverId);
 
   function classify(tool) {
+    if (typeof opts.classify === "function") return opts.classify(tool);
     const fullId = `mcp.${serverId}.${tool.name}`;
     return (
       capByFullId.get(fullId) ??

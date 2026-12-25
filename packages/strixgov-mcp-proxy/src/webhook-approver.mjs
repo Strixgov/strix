@@ -33,9 +33,15 @@ import { createContentGuard } from "./content-guard.mjs";
 
 const previewGuard = createContentGuard({ results: "redact" });
 
-/** Neutralise Slack markup in attacker-influenced text: code-span breakers and mentions/links. */
+/**
+ * Neutralise attacker-influenced text for Slack: code-span breakers, mentions
+ * and links, and control or invisible characters (a newline would let a caller
+ * add lines that look like ours).
+ */
 function slackSafe(text) {
-  return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/`/g, "\u2019");
+  return String(text)
+    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (c) => `\\u{${c.codePointAt(0).toString(16)}}`)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/`/g, "\u2019");
 }
 
 
@@ -57,7 +63,7 @@ export function buildWebhookPayload(req) {
     try {
       const s = JSON.stringify(inv.args);
       // Credentials are redacted before the preview leaves the machine, whatever the scan mode.
-      const safe = previewGuard.redactText(s);
+      const safe = previewGuard.redactString(s);
       argsPreview = slackSafe(safe.length > ARGS_PREVIEW_MAX ? `${safe.slice(0, ARGS_PREVIEW_MAX - 3)}...` : safe);
     } catch {
       argsPreview = "<unserializable>";
@@ -99,6 +105,7 @@ export function buildWebhookPayload(req) {
  *   timeoutMs?: number,
  *   pollIntervalMs?: number,
  *   onAudit?: (event: { kind: string, detail: object }) => void,
+ *   onRequestWritten?: (requestPath: string, requestId: string) => void,
  *   fetchImpl?: typeof fetch,   // test seam only
  * }} opts
  */
@@ -165,7 +172,10 @@ export function webhookApprover(opts) {
     approverKeys: opts.approverKeys,
     maxResponseAgeMs: opts.maxResponseAgeMs,
     // Not awaited: a hung webhook must not delay the approval deadline.
-    onRequestWritten: (requestPath, requestId) => { void notify(requestPath, requestId); },
+    onRequestWritten: (requestPath, requestId) => {
+      opts.onRequestWritten?.(requestPath, requestId);
+      void notify(requestPath, requestId);
+    },
   });
 
   return async function webhookApproverPrompt(capability, invocation, callOpts) {

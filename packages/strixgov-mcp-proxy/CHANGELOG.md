@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-24
+
+### Fixed
+- **A call the client gave up on could still run.** When a client timed out, cancelled or disconnected while a call
+  waited for approval, the request stayed open. Approving it later executed a call the agent had been told failed,
+  and an agent that had retried could execute it twice. The request is now withdrawn, a late approval runs nothing,
+  and the refusal is signed (`denialReason: CLIENT_CANCELLED`). A call already sent to the upstream cannot be recalled.
+  Affects every earlier version.
+- The command exits when its client closes stdin. Before, it could outlive the client.
+- **`destructiveHint: true` is enforced.** The documented rule (such a tool is never below HIGH) was applied to
+  `tools/list` filtering and denial receipts but not to the call itself, so a read-named tool that declares itself
+  destructive ran under the LOW policy.
+- A tool whose definition changes while a person is deciding is refused after the approval, with a signed DENY.
+- The webhook message shows the arguments again (credentials redacted). It had shown `<unserializable>` since the
+  redaction was added. Control characters are escaped, so an argument cannot add lines that look like ours.
+- `stop()` withdraws waiting calls and records their refusals before returning.
+
+### Added
+- `classifiedReadsOnly: true`: a tool counts as LOW only when the capability list names it with mode READ. A guess from
+  the name (`search_and_replace` begins with "search") and a LOW tool that writes become MEDIUM. Off by default; Guard
+  0.3.0 turns it on.
+- `connectedMode: false` in a config file: never copy receipts to a hosted Strix, even with `STRIX_API_KEY` and
+  `STRIX_TENANT_ID` in the environment. Only `false` is accepted.
+
+Pins `@strixgov/tool-gateway` 0.5.4 and `@strixgov/mcp-adapter` 0.1.7. Publish those two first.
+
 ## [0.3.2] - 2026-12-02
 
 Pins `@strixgov/tool-gateway` 0.5.3 (exact; `workspace:*` is rewritten at `pnpm publish`) and `@strixgov/mcp-adapter` 0.1.6. Publish tool-gateway 0.5.3 first. No proxy source change: the reason a client sees for a denied call is now the specific one (`PROMPT_FAILED`, rate-limit, `USER_DENIED`) instead of `DENIED`, because tool-gateway 0.5.3 carries the unsigned `denialReason`. The MCP Registry `server.json` is prepared at 0.3.2; no 0.3.1 listing was published.

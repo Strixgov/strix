@@ -6,7 +6,7 @@
  *   strix-guard uninstall [--config <path>] [--dry-run]
  *   strix-guard approver init [--label <name>] [--force] | approver show
  *   strix-guard pending
- *   strix-guard approve <requestId> [--by <name>] [--reason <text>]
+ *   strix-guard approve <requestId> [--by <name>] [--reason <text>] [--unsigned-approvals]
  *   strix-guard deny    <requestId> [--by <name>] [--reason <text>]
  *
  * All human-facing output goes to stderr-style plain lines on stdout —
@@ -60,14 +60,14 @@ Usage:
       private key is encrypted under a passphrase you type in a terminal.
       Then: strix-guard init
 
-  strix-guard approve <requestId> [--by <name>] [--reason <text>]
+  strix-guard approve <requestId> [--by <name>] [--reason <text>] [--unsigned-approvals]
   strix-guard deny    <requestId> [--by <name>] [--reason <text>]
       Decide a pending request. The blocked call resumes (or is refused)
       the moment the response lands. If an approver key exists, approve
       shows the request, asks you to type "yes", and signs with your
-      passphrase; otherwise it writes an unsigned response (proxies that
-      require signed approvals, the default, refuse those). Denials are
-      never signed.
+      passphrase; without a key it refuses to approve by default. For an
+      explicitly unsigned development configuration only, pass
+      --unsigned-approvals on each approve command. Denials are never signed.
 
 Guard home: ~/.strix-guard (override: STRIX_GUARD_HOME)
 No network telemetry — activation state stays in state.json, local only.`);
@@ -139,9 +139,13 @@ try {
     console.log(`[strix-guard] APPROVED ${r.requestId} by "${r.label}" [key ${r.kid.slice(0, 8)}] (signed)`);
   } else if (cmd === "approve" || cmd === "deny") {
     const requestId = argv[1];
-    if (cmd === "approve") console.error("[strix-guard] no approver key: writing an UNSIGNED approval (proxies that require signed approvals, the default, refuse it). See: strix-guard approver init");
+    if (cmd === "approve" && !has("--unsigned-approvals")) {
+      throw new Error("strix-guard: no usable approver key; unsigned approval refused by default. Run `strix-guard approver init` and `strix-guard init` for signed approvals. Only for an explicitly unsigned development configuration: `strix-guard approve <requestId> --unsigned-approvals`.");
+    }
+    if (cmd === "approve") console.error("[strix-guard] WARNING: explicitly writing an UNSIGNED approval. This is not authenticated; any process with write access to the approvals directory can forge it.");
     const result = await respond(requestId, {
       approved: cmd === "approve",
+      allowUnsignedApproval: cmd === "approve" && has("--unsigned-approvals"),
       by: flag("--by"),
       reason: flag("--reason"),
     });

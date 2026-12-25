@@ -8,17 +8,27 @@
  *
  * Concurrency: appendReceipt is async-serialized through a per-instance
  * mutex so two concurrent callers can never observe the same
- * `lastReceipt()` and append a duplicate proof-chain link.
+ * `lastReceipt()` and append a duplicate proof-chain link. Across processes
+ * (two editor windows on one server) the gateway wraps its read-last-then-append
+ * in `withChainLock`, a lock file beside the receipts.
  */
 
 import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
+import crypto from "node:crypto";
 import { expandTilde } from "./paths.mjs";
 
 const DEFAULT_STORAGE_DIR = path.join(os.homedir(), ".strix-gateway");
 const RECEIPTS_FILE = "receipts.jsonl";
 const SNAPSHOTS_FILE = "snapshots.jsonl";
+const LOCK_FILE = "chain.lock";
+const LOCK_WAIT_MS = 15_000;
+// The lock is held for one read and one append. A lock older than this was
+// left behind by a process that died.
+const LOCK_STALE_MS = 10_000;
+const LOCK_BUSY = new Set(["EEXIST", "EPERM", "EACCES", "EBUSY"]);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
  * @implements {import("./types.d.ts").StorageDriver}
@@ -70,6 +80,51 @@ export class JsonlStorage {
     } finally {
       release();
     }
+  }
+
+  /**
+   * Run `fn` while holding the chain lock for this directory, so another
+   * process cannot append between our reading the last receipt and appending
+   * the next. Throws if the lock cannot be taken: a receipt that would fork
+   * the chain is not written, and the call it authorizes does not run.
+   */
+  async withChainLock(fn) {
+    await this._init();
+    const lock = path.join(this.dir, LOCK_FILE);
+    const token = `${process.pid}.${crypto.randomBytes(8).toString("hex")}`;
+    const deadline = Date.now() + LOCK_WAIT_MS;
+    for (;;) {
+      try {
+        await fs.writeFile(lock, token, { flag: "wx", mode: 0o600 });
+        break;
+      } catch (err) {
+        if (!LOCK_BUSY.has(err?.code)) throw err;
+        await this._clearStaleLock(lock);
+        if (Date.now() > deadline) {
+          throw new Error(`JsonlStorage: could not lock the receipt chain in ${this.dir} within ${LOCK_WAIT_MS} ms (${err.code})`);
+        }
+        await sleep(5 + Math.random() * 20);
+      }
+    }
+    try {
+      return await fn();
+    } finally {
+      // Only remove our own lock.
+      if ((await fs.readFile(lock, "utf8").catch(() => null)) === token) await fs.unlink(lock).catch(() => {});
+    }
+  }
+
+  async _clearStaleLock(lock) {
+    const [stat, holder] = await Promise.all([
+      fs.stat(lock).catch(() => null),
+      fs.readFile(lock, "utf8").catch(() => null),
+    ]);
+    if (!stat || holder === null || Date.now() - stat.mtimeMs < LOCK_STALE_MS) return;
+    const aside = `${lock}.${crypto.randomBytes(6).toString("hex")}`;
+    try { await fs.rename(lock, aside); } catch { return; }
+    // Someone else may have cleared it and taken a fresh lock in between: put theirs back.
+    if ((await fs.readFile(aside, "utf8").catch(() => holder)) !== holder) await fs.link(aside, lock).catch(() => {});
+    await fs.unlink(aside).catch(() => {});
   }
 
   async lastReceipt() {

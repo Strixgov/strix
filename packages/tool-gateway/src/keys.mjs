@@ -19,6 +19,8 @@ import os from "node:os";
 const DEFAULT_KEY_DIR = path.join(os.homedir(), ".strix-gateway", "keys");
 const PRIVATE_KEY_FILE = "signing-key.pem";
 const PUBLIC_JWK_FILE = "public-jwk.json";
+// How long to wait for another process that is creating the same key.
+const KEY_CREATE_WAIT_MS = 2_000;
 
 function defaultKid() {
   const d = new Date();
@@ -82,13 +84,65 @@ export async function loadOrCreateSigningKey(opts = {}) {
   const privPath = path.join(dir, PRIVATE_KEY_FILE);
   const pubPath = path.join(dir, PUBLIC_JWK_FILE);
 
+  const existing = await readSigningKey(privPath, pubPath);
+  if (existing) return existing;
+
+  await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+  const kid = opts.kid ?? defaultKid();
+  const key = generateSigningKey(kid);
+  const pem = key.privateKey.export({ format: "pem", type: "pkcs8" });
+  if (await writeExclusive(privPath, pem, 0o600)) {
+    await fs.writeFile(pubPath, JSON.stringify(key.publicKeyJwk, null, 2), { mode: 0o644 });
+    return key;
+  }
+
+  // Another process got there first. Use its key: two processes signing with
+  // different keys under one kid would leave half the receipts unverifiable.
+  const deadline = Date.now() + KEY_CREATE_WAIT_MS;
+  while (Date.now() < deadline) {
+    const theirs = await readSigningKey(privPath, pubPath);
+    if (theirs) return theirs;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  // The private key is there and its public half never appeared (a crash
+  // between the two writes). Derive it; never replace the private key.
+  const privateKey = crypto.createPrivateKey({ key: await fs.readFile(privPath, "utf8"), format: "pem" });
+  const recovered = signingKeyFromPair({ privateKey, publicKey: crypto.createPublicKey(privateKey), kid });
+  await fs.writeFile(pubPath, JSON.stringify(recovered.publicKeyJwk, null, 2), { mode: 0o644 });
+  return recovered;
+}
+
+/** Create `file` with `content` only if it does not exist. The file appears complete or not at all. */
+async function writeExclusive(file, content, mode) {
+  const tmp = `${file}.${crypto.randomBytes(6).toString("hex")}.tmp`;
+  await fs.writeFile(tmp, content, { flag: "wx", mode });
+  try {
+    await fs.link(tmp, file);
+    return true;
+  } catch (err) {
+    if (err?.code === "EEXIST") return false;
+    // No hard links on this filesystem: exclusive create is the next best thing.
+    try {
+      await fs.writeFile(file, content, { flag: "wx", mode });
+      return true;
+    } catch (e) {
+      if (e?.code === "EEXIST") return false;
+      throw e;
+    }
+  } finally {
+    await fs.unlink(tmp).catch(() => {});
+  }
+}
+
+/** The stored key, or null when either file is absent. */
+async function readSigningKey(privPath, pubPath) {
   try {
     const [privPem, jwkRaw] = await Promise.all([
       fs.readFile(privPath, "utf8"),
       fs.readFile(pubPath, "utf8"),
     ]);
     const jwk = JSON.parse(jwkRaw);
-    if (jwk.kty !== "OKP" || jwk.crv !== "Ed25519" || typeof jwk.kid !== "string") {
+    if (jwk?.kty !== "OKP" || jwk.crv !== "Ed25519" || typeof jwk.kid !== "string") {
       throw new Error("malformed public JWK on disk");
     }
     const privateKey = crypto.createPrivateKey({ key: privPem, format: "pem" });
@@ -105,19 +159,8 @@ export async function loadOrCreateSigningKey(opts = {}) {
         `loadOrCreateSigningKey: refusing to overwrite existing key dir (${err.message})`
       );
     }
+    return null;
   }
-
-  await fs.mkdir(dir, { recursive: true, mode: 0o700 });
-  const kid = opts.kid ?? defaultKid();
-  const key = generateSigningKey(kid);
-
-  const pem = key.privateKey.export({ format: "pem", type: "pkcs8" });
-  await fs.writeFile(privPath, pem, { mode: 0o600 });
-  await fs.writeFile(pubPath, JSON.stringify(key.publicKeyJwk, null, 2), {
-    mode: 0o644,
-  });
-
-  return key;
 }
 
 /**

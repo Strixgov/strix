@@ -41,8 +41,29 @@ const KNOWN_PACKS = ["notion", "github", "slack", "linear", "postgres", "filesys
  * test/package-contract.test.mjs checks it against the proxy in this repo.
  * Raise it deliberately, with Guard, after testing.
  */
-export const PROXY_VERSION = "0.3.2";
+export const PROXY_VERSION = "0.3.3";
 const PROXY_PACKAGE = "@strixgov/mcp-proxy";
+
+/**
+ * The first proxy with the settings Guard relies on (`classifiedReadsOnly`,
+ * `connectedMode: false`). Older proxies refuse a config that names them, so
+ * they are written only when the pin is new enough, and
+ * scripts/check-release.mjs refuses to publish a Guard pinned below this.
+ */
+export const MIN_PROXY_VERSION = "0.3.3";
+export function versionAtLeast(version, min) {
+  const [a, b] = [version, min].map((v) => v.split(".").map(Number));
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i];
+  return true;
+}
+
+/** Settings every Guard proxy config carries, given the proxy that will read it. */
+export function guardSettings(proxyVersion = PROXY_VERSION) {
+  return versionAtLeast(proxyVersion, MIN_PROXY_VERSION)
+    // Only a read the capability pack names runs without a person. Nothing is sent to Strix.
+    ? { classifiedReadsOnly: true, connectedMode: false }
+    : {};
+}
 
 /**
  * The client entry that launches the proxy. On Windows, MCP clients spawn the
@@ -91,8 +112,9 @@ function basename(command) {
 
 /**
  * True only when the entry launches the Strix proxy with a proxy config:
- * some argument is exactly the proxy package (optionally versioned) or the
- * command is the proxy binary, AND the entry carries `--config <file>`.
+ * the program it runs is the proxy binary, or a package runner (npx and the
+ * like) whose package is exactly the proxy, AND it carries `--config <file>`.
+ * The proxy name passed as an argument to some other program does not count.
  * A server that merely mentions the proxy name is a direct route and is not
  * skipped. This is a structural check; the coverage audit then verifies the
  * named proxy config is readable and names an upstream.
@@ -103,8 +125,13 @@ export function isAlreadyWrapped(entry) {
   const i = args.indexOf("--config");
   if (i < 0 || typeof args[i + 1] !== "string" || args[i + 1].length === 0) return false;
   const proxyArg = new RegExp(`^${PROXY_PACKAGE.replace("/", "\\/")}(@[^/\\s]+)?$`);
-  if (args.some((a) => typeof a === "string" && proxyArg.test(a))) return true;
-  return /^strix-mcp-proxy(\.cmd|\.exe|\.mjs)?$/i.test(basename(entry.command));
+  let words = [entry.command, ...args].map(String);
+  if (/^cmd(\.exe)?$/i.test(basename(words[0]))) words = words.slice(words.findIndex((w) => /^\/c$/i.test(w)) + 1);
+  const program = basename(words[0]).replace(/\.(cmd|exe|mjs)$/i, "").toLowerCase();
+  if (program === "strix-mcp-proxy") return true;
+  if (!["npx", "bunx", "pnpx", "pnpm", "yarn", "npm"].includes(program)) return false;
+  const pkg = words.slice(1).find((w) => !w.startsWith("-") && !["dlx", "exec", "x"].includes(w));
+  return pkg !== undefined && proxyArg.test(pkg);
 }
 
 /**
@@ -132,7 +159,7 @@ export function applySignedApprovals(approval, approver) {
 }
 
 /** Build the per-server proxy config object (pure). */
-export function buildProxyConfig({ serverId, entry, paths, webhookUrl, approver }) {
+export function buildProxyConfig({ serverId, entry, paths, webhookUrl, approver, stem = fileStem(serverId), proxyVersion }) {
   const pack = packForServer(serverId, entry);
   const approval = {
     enabled: true,
@@ -147,8 +174,9 @@ export function buildProxyConfig({ serverId, entry, paths, webhookUrl, approver 
     upstream: {
       command: entry.command,
       args: entry.args ?? [],
-      ...(entry.env ? { env: entry.env } : {}),
+      ...(entry.env && !envStaysWithClient(entry) ? { env: entry.env } : {}),
     },
+    ...guardSettings(proxyVersion),
     // Known servers: pre-classified pack (reads ALLOW, writes
     // APPROVAL_REQUIRED per the pack's risk levels). Unknown servers:
     // no classifications yet — every call asks (never silent-allow).
@@ -157,8 +185,47 @@ export function buildProxyConfig({ serverId, entry, paths, webhookUrl, approver 
       ? { default: "APPROVAL_REQUIRED", riskOverrides: { LOW: "ALLOW" } }
       : { default: "APPROVAL_REQUIRED" },
     approval,
-    storagePath: path.join(paths.receiptsDir, serverId),
+    storagePath: path.join(paths.receiptsDir, stem),
   };
+}
+
+const REFERENCE = /\$\{[^}]+\}/;
+
+/**
+ * True when the client itself must supply the environment: it expands `${VAR}`
+ * and reads `envFile`; the proxy does neither. Those entries keep their `env`,
+ * and the proxy passes its own environment on to the server.
+ */
+function envStaysWithClient(entry) {
+  return entry.envFile !== undefined || Object.values(entry.env ?? {}).some((v) => REFERENCE.test(String(v)));
+}
+
+/** A file name for a server id. Ids are free text from the client config, so one with a path in it never becomes a path. */
+export function fileStem(serverId, salt) {
+  const plain = /^[a-z0-9_][a-z0-9._-]{0,63}$/i.test(serverId) && !serverId.endsWith(".")
+    && !/^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(serverId);
+  if (plain && salt === undefined) return serverId;
+  const slug = serverId.replace(/[^a-z0-9_-]+/gi, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "server";
+  return `${slug}-${createHash("sha256").update(JSON.stringify([serverId, salt ?? null])).digest("hex").slice(0, 10)}`;
+}
+
+/**
+ * Pick this server's file name. Two client configs can each have a "postgres"
+ * with a different token: the plain name is used only if it is free or already
+ * holds this same server, otherwise the name includes where it came from.
+ */
+async function chooseStem({ serverId, entry, configPath, serversDir, taken }) {
+  const stem = fileStem(serverId);
+  if (!taken.has(stem.toLowerCase())) {
+    const text = await fs.readFile(path.join(serversDir, `${stem}.json`), "utf8").catch((err) => (err?.code === "ENOENT" ? null : ""));
+    if (text === null) return stem;
+    try {
+      const have = JSON.parse(text);
+      const want = buildProxyConfig({ serverId, entry, paths: { approvalsDir: "", receiptsDir: "" } }).upstream;
+      if (have.serverId === serverId && JSON.stringify([have.upstream?.command, have.upstream?.args ?? [], have.upstream?.env ?? null]) === JSON.stringify([want.command, want.args, want.env ?? null])) return stem;
+    } catch { /* not ours to overwrite */ }
+  }
+  return fileStem(serverId, [path.resolve(configPath), entry.command, entry.args ?? []]);
 }
 
 /**
@@ -222,6 +289,7 @@ export async function runInit(opts = {}) {
   }
 
   const plan = [];
+  const taken = new Set();
   for (const [serverId, entry] of Object.entries(servers)) {
     if (isAlreadyWrapped(entry)) {
       // An entry an older Guard wrote launches an older pinned proxy. Re-point
@@ -239,13 +307,20 @@ export async function runInit(opts = {}) {
       plan.push({ serverId, action: "skip", reason: "no command to wrap" });
       continue;
     }
-    const proxyConfigPath = path.join(paths.serversDir, `${serverId}.json`);
+    if ([entry.command, ...(entry.args ?? [])].some((a) => REFERENCE.test(String(a)))) {
+      // The client expands these when it starts the server; from the proxy config they would arrive as literal text.
+      plan.push({ serverId, action: "skip", reason: "NOT GOVERNED: its command or arguments use ${...}, which only the client can expand. Write the value out, or move it to env, and run init again" });
+      continue;
+    }
+    const stem = await chooseStem({ serverId, entry, configPath: detected.path, serversDir: paths.serversDir, taken });
+    taken.add(stem.toLowerCase());
+    const proxyConfigPath = path.join(paths.serversDir, `${stem}.json`);
     plan.push({
       serverId,
       action: "wrap",
       pack: packForServer(serverId, entry),
       proxyConfigPath,
-      proxyConfig: buildProxyConfig({ serverId, entry, paths, webhookUrl: opts.webhook, approver }),
+      proxyConfig: buildProxyConfig({ serverId, entry, paths, webhookUrl: opts.webhook, approver, stem }),
     });
   }
 
@@ -278,7 +353,9 @@ export async function runInit(opts = {}) {
 
     for (const p of wraps) {
       await fs.writeFile(p.proxyConfigPath, JSON.stringify(p.proxyConfig, null, 2) + "\n", { mode: 0o600 });
-      servers[p.serverId] = proxyLaunchEntry(p.proxyConfigPath, opts.platform);
+      // Keep the entry's other settings (cwd, timeout, disabled, ...): they are the client's.
+      const { command, args, env, ...rest } = servers[p.serverId];
+      servers[p.serverId] = { ...rest, ...proxyLaunchEntry(p.proxyConfigPath, opts.platform), ...(env && envStaysWithClient({ env, ...rest }) ? { env } : {}) };
     }
     for (const p of upgrades) servers[p.serverId] = p.entry;
     await fs.writeFile(detected.path, JSON.stringify(clientConfig, null, 2) + "\n");
@@ -317,10 +394,10 @@ export async function runInit(opts = {}) {
     }
   }
 
-  let upgraded = [];
-  if (approver && !opts.dryRun) {
-    upgraded = await requireSignedInExistingConfigs(paths.serversDir, approver, new Set(wraps.map((p) => `${p.serverId}.json`)));
-    if (upgraded.length > 0) log(`[strix-guard] signed approvals now required for: ${upgraded.join(", ")} (restart your MCP client)`);
+  const refreshed = await refreshExistingConfigs(paths.serversDir, { approver, webhookUrl: opts.webhook }, new Set(wraps.map((p) => path.basename(p.proxyConfigPath))));
+  if (refreshed.length > 0) {
+    if (opts.webhook) log(`[strix-guard] approval notifications now go to your webhook for: ${refreshed.join(", ")} (restart your MCP client)`);
+    if (approver) log(`[strix-guard] signed approvals now required for: ${refreshed.join(", ")} (restart your MCP client)`);
   }
   if (approver) {
     log("");
@@ -355,8 +432,8 @@ export async function runInit(opts = {}) {
   };
 }
 
-/** Make Guard's own per-server proxy configs require signed approvals. */
-async function requireSignedInExistingConfigs(serversDir, approver, skip) {
+/** Bring Guard's own existing per-server proxy configs up to this run's settings. */
+async function refreshExistingConfigs(serversDir, { approver, webhookUrl }, skip) {
   const done = [];
   const names = await fs.readdir(serversDir).catch(() => []);
   for (const name of names) {
@@ -365,7 +442,11 @@ async function requireSignedInExistingConfigs(serversDir, approver, skip) {
     try {
       const cfg = JSON.parse(await fs.readFile(file, "utf8"));
       if (!cfg?.approval || cfg.approval.enabled === false) continue;
-      applySignedApprovals(cfg.approval, approver);
+      const before = JSON.stringify(cfg);
+      if (approver) applySignedApprovals(cfg.approval, approver);
+      if (webhookUrl) Object.assign(cfg.approval, { type: "webhook", webhookUrl });
+      Object.assign(cfg, guardSettings());
+      if (JSON.stringify(cfg) === before) continue;
       await fs.writeFile(file, JSON.stringify(cfg, null, 2) + "\n", { mode: 0o600 });
       done.push(name.replace(/\.json$/, ""));
     } catch {

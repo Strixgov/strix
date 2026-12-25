@@ -112,6 +112,11 @@ test("notifies the webhook and approves via the response file", async () => {
     assert.equal(result.approved, true);
     assert.equal(result.approvedBy, "alice");
 
+    // The notification is deliberately not awaited by the approver, so on a busy
+    // machine its audit event can land just after the approval.
+    for (let i = 0; i < 100 && !events.some((e) => e.kind === "approval.webhook.notified"); i++) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
     assert.equal(hook.bodies.length, 1);
     assert.match(hook.bodies[0].text, /notion\.pages\.create/);
     assert.equal(hook.bodies[0].strix.serverId, "notion");

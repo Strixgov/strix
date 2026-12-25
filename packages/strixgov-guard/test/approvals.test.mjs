@@ -9,6 +9,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
 import { listPending, respond } from "../src/approvals.mjs";
 import { guardPaths } from "../src/paths.mjs";
@@ -48,7 +50,7 @@ test("listPending surfaces waiting requests", async () => {
 test("approve writes the fileApprover response shape", async () => {
   const f = await fixture();
   try {
-    const result = await respond(REQUEST_ID, { approved: true, by: "alice", env: f.env });
+    const result = await respond(REQUEST_ID, { approved: true, allowUnsignedApproval: true, by: "alice", env: f.env });
     assert.equal(result.approved, true);
     const resp = JSON.parse(
       await fs.readFile(path.join(f.paths.approvalsDir, `${REQUEST_ID}.response.json`), "utf8"),
@@ -81,7 +83,7 @@ test("responding to a vanished request errors — never a retroactive approval",
   try {
     const gone = "0123456789abcdef0123456789abcdef";
     await assert.rejects(
-      () => respond(gone, { approved: true, env: f.env }),
+      () => respond(gone, { approved: true, allowUnsignedApproval: true, env: f.env }),
       /no pending request/,
     );
   } finally {
@@ -96,6 +98,50 @@ test("request-id input is validated (no path traversal via id)", async () => {
       () => respond("../../etc/passwd", { approved: true, env: f.env }),
       /does not look like a request id/,
     );
+  } finally {
+    await fs.rm(f.dir, { recursive: true, force: true });
+  }
+});
+
+
+test("unsigned approval API refuses by default without writing approval or activation state", async () => {
+  const f = await fixture();
+  try {
+    await assert.rejects(() => respond(REQUEST_ID, { approved: true, env: f.env }), /unsigned approval refused by default/);
+    await assert.rejects(fs.access(path.join(f.paths.approvalsDir, REQUEST_ID + ".response.json")), { code: "ENOENT" });
+    await assert.rejects(fs.access(f.paths.statePath), { code: "ENOENT" });
+  } finally {
+    await fs.rm(f.dir, { recursive: true, force: true });
+  }
+});
+
+test("CLI refuses implicit unsigned approval; explicit development opt-out still works", async () => {
+  const f = await fixture();
+  try {
+    const cli = fileURLToPath(new URL("../bin/strix-guard.mjs", import.meta.url));
+    const env = { ...process.env, ...f.env };
+    const refused = spawnSync(process.execPath, [cli, "approve", REQUEST_ID], { env, encoding: "utf8" });
+    assert.equal(refused.status, 1, refused.stderr);
+    assert.match(refused.stderr, /unsigned approval refused by default/);
+    const responsePath = path.join(f.paths.approvalsDir, REQUEST_ID + ".response.json");
+    await assert.rejects(fs.access(responsePath), { code: "ENOENT" });
+    const permitted = spawnSync(process.execPath, [cli, "approve", REQUEST_ID, "--unsigned-approvals"], { env, encoding: "utf8" });
+    assert.equal(permitted.status, 0, permitted.stderr);
+    assert.match(permitted.stderr, /explicitly writing an UNSIGNED approval/);
+    assert.equal(JSON.parse(await fs.readFile(responsePath, "utf8")).approved, true);
+  } finally {
+    await fs.rm(f.dir, { recursive: true, force: true });
+  }
+});
+
+test("CLI denial remains available with no signing key", async () => {
+  const f = await fixture();
+  try {
+    const cli = fileURLToPath(new URL("../bin/strix-guard.mjs", import.meta.url));
+    const result = spawnSync(process.execPath, [cli, "deny", REQUEST_ID], { env: { ...process.env, ...f.env }, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    const resp = JSON.parse(await fs.readFile(path.join(f.paths.approvalsDir, REQUEST_ID + ".response.json"), "utf8"));
+    assert.equal(resp.approved, false);
   } finally {
     await fs.rm(f.dir, { recursive: true, force: true });
   }

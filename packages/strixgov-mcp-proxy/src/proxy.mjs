@@ -39,6 +39,7 @@ import { createCallHooks, withheldResult, HOOK_DENIED, HOOK_FAILED } from "./cal
 import { createContentGuard, sanitizeToolDefinition, SECRET_IN_ARGUMENTS } from "./content-guard.mjs";
 import { loadOrCreateSigningKey, fileApprover } from "@strixgov/tool-gateway";
 import { webhookApprover } from "./webhook-approver.mjs";
+import { createCancellation } from "./cancellation.mjs";
 import { createTelemetry } from "./telemetry.mjs";
 import { createShadowDiscovery } from "./shadow-discovery.mjs";
 import { createHttpUpstreamTransport, redact, UPSTREAM_OUTCOME_UNKNOWN } from "./http-upstream.mjs";
@@ -372,10 +373,30 @@ async function startProxyInner(opts, track) {
   //    requestDir: "...", timeoutMs: 300000}              notification per pending request
   //   {enabled: true, autoApprove: true}                ← long form of {type: "auto"}
   //   {enabled: true, prompt: <fn>}                     ← programmatic caller wins (always)
-  const resolvedApproval = resolveApproval(opts.approval, {
+  const cancellation = createCancellation();
+  let resolvedApproval = resolveApproval(opts.approval, {
     ...opts,
     storagePath: resolvedStoragePath,
+    onRequestWritten: cancellation.withdrawOnCancel,
   });
+  const resolveCap = createCapabilityResolver(opts.capabilities, serverId, {
+    classifiedReadsOnly: opts.classifiedReadsOnly === true,
+  });
+  // A person can take minutes to answer. Check the tool's definition again
+  // before the approved call goes out: the pin was last checked before the wait.
+  const recheckPin = (prompt) => async (capability, invocation, callOpts) => {
+    const answer = await prompt(capability, invocation, callOpts);
+    if (answer?.approved !== true || toolPins.mode === "off") return answer;
+    let current = null;
+    try { current = await listAllTools(upstreamClient); } catch { /* handled below */ }
+    if (current) toolPins.observe(current.tools ?? []);
+    if (!current) return toolPins.mode === "block" ? { approved: false, reason: TOOL_DEFINITION_UNVERIFIED } : answer;
+    const name = String(invocation?.action ?? "").replace(/^mcp\.callTool:/, "");
+    return toolPins.isBlocked(name) ? { approved: false, reason: TOOL_DEFINITION_CHANGED } : answer;
+  };
+  if (typeof resolvedApproval?.prompt === "function") {
+    resolvedApproval = { ...resolvedApproval, prompt: cancellation.wrap(recheckPin(resolvedApproval.prompt)) };
+  }
 
   // ─── 3c. Wrap with governMCPServer (Mode 1/2) ──────────────────────────────
   const governed = governMCPServer(upstreamIface, {
@@ -391,7 +412,9 @@ async function startProxyInner(opts, track) {
     approval: resolvedApproval,
     storagePath: resolvedStoragePath,
     signingKey: resolvedSigningKey,
-    connectedMode: opts.connectedMode,
+    // `false` in a config file means off, even with STRIX_API_KEY in the environment.
+    connectedMode: opts.connectedMode === false ? null : opts.connectedMode,
+    classify: resolveCap,
   });
 
   // ─── 3c'. Tool-definition pinning + discovery filtering (see tool-guard.mjs)
@@ -420,7 +443,6 @@ async function startProxyInner(opts, track) {
   // Opt-in: the existing contract (pinned by test) is that tools/list
   // returns the upstream's tools unreshaped.
   const hideDeniedTools = opts.hideDeniedTools === true;
-  const resolveCap = createCapabilityResolver(opts.capabilities, serverId);
   const alwaysDenied = (tool) => {
     const cap = resolveCap(tool);
     governed.gateway.registerCapability(cap);
@@ -530,7 +552,10 @@ async function startProxyInner(opts, track) {
     return { tools: visible };
   }
 
-  proxyServer.setRequestHandler(CallToolRequestSchema, async (request) => {
+  proxyServer.setRequestHandler(CallToolRequestSchema, (request, extra) =>
+    cancellation.track(cancellation.run(extra?.signal, () => handleCall(request))));
+
+  async function handleCall(request) {
     const { name, arguments: args } = request.params;
     // Shadow discovery counts the call BEFORE governance evaluates —
     // a denied call is still an observed action surface.
@@ -682,7 +707,7 @@ async function startProxyInner(opts, track) {
       // a structured failure rather than a generic exception.
       throw err;
     }
-  });
+  }
 
   // ─── 5. Connect the proxy server to its outbound transport ─────────────────
   let proxyTransport;
@@ -712,6 +737,7 @@ async function startProxyInner(opts, track) {
     shadowDiscoveryLogPath: shadowDiscovery?.logPath ?? null,
     async stop() {
       try { await proxyServer.close(); } catch { /* best-effort */ }
+      await cancellation.settled();
       try { await upstreamClient.close(); } catch { /* best-effort */ }
       audit(opts, { kind: "proxy.stopped", detail: { serverId } });
     },
@@ -737,7 +763,8 @@ function buildUpstreamIface(client, serverId, { secrets = [], timeoutMs = null, 
     serverId,
     listTools: async () => {
       const out = await listAllTools(client);
-      return out.tools.map((t) => ({ name: t.name, description: t.description }));
+      // Annotations matter to classification: a tool that says it is destructive is never LOW.
+      return out.tools.map((t) => ({ name: t.name, description: t.description, annotations: t.annotations }));
     },
     handler: async (name, args) => {
       try {
@@ -866,6 +893,7 @@ function resolveApproval(approval, opts) {
         requestDir,
         timeoutMs: approval.timeoutMs,
         pollIntervalMs: approval.pollIntervalMs,
+        onRequestWritten: opts.onRequestWritten,
         ...signedResponseOptions(approval),
       }),
     };
@@ -895,6 +923,7 @@ function resolveApproval(approval, opts) {
         requestDir,
         timeoutMs: approval.timeoutMs,
         pollIntervalMs: approval.pollIntervalMs,
+        onRequestWritten: opts.onRequestWritten,
         ...signedResponseOptions(approval),
         onAudit: (event) => audit(opts, event),
         fetchImpl: approval.fetchImpl, // programmatic/test seam; not JSON-configurable

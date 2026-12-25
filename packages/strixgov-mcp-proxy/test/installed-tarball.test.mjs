@@ -18,7 +18,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import url from "node:url";
@@ -27,9 +27,22 @@ const __dirname = path.dirname(url.fileURLToPath(import.meta.url));
 const PROXY_DIR = path.resolve(__dirname, "..");
 const ADAPTER_DIR = path.resolve(PROXY_DIR, "..", "strixgov-mcp-adapter");
 const GATEWAY_DIR = path.resolve(PROXY_DIR, "..", "tool-gateway");
+const COMMON_DIR = path.resolve(PROXY_DIR, "..", "strixgov-capabilities-mcp-common");
+
+/**
+ * Run npm. On Windows `npm` is `npm.cmd`, which Node refuses to spawn without a
+ * shell (ENOENT, or EINVAL since the 2024 child_process hardening), so the
+ * Windows path goes through a shell with each argument quoted. POSIX is
+ * unchanged.
+ */
+function runNpm(args, options) {
+  if (process.platform !== "win32") return execFileSync("npm", args, options);
+  const quote = (a) => (/[\s"&|<>^()%!]/.test(a) ? `"${a.replace(/"/g, '""')}"` : a);
+  return execFileSync("npm", args.map(quote), { ...options, shell: true });
+}
 
 function packTo(srcDir, outDir) {
-  const out = execFileSync("npm", ["pack", srcDir, "--pack-destination", outDir], {
+  const out = runNpm(["pack", srcDir, "--pack-destination", outDir], {
     cwd: outDir,
     encoding: "utf8",
   });
@@ -64,6 +77,7 @@ test(
       // 1) Pack all three Strix packages into the staging dir.
       const gatewayTgz = packTo(GATEWAY_DIR, tarballs);
       const adapterTgz = packTo(ADAPTER_DIR, tarballs);
+      const commonTgz = packTo(COMMON_DIR, tarballs);
       const proxyTgz = packTo(PROXY_DIR, tarballs);
 
       // 2) Create a consumer that depends on the proxy tarball. The proxy's
@@ -83,10 +97,12 @@ test(
               "@strixgov/mcp-proxy": `file:${proxyTgz}`,
               "@strixgov/mcp-adapter": `file:${adapterTgz}`,
               "@strixgov/tool-gateway": `file:${gatewayTgz}`,
+              "@strixgov/capabilities-mcp-common": `file:${commonTgz}`,
             },
             overrides: {
               "@strixgov/mcp-adapter": `file:${adapterTgz}`,
               "@strixgov/tool-gateway": `file:${gatewayTgz}`,
+              "@strixgov/capabilities-mcp-common": `file:${commonTgz}`,
             },
           },
           null,
@@ -96,8 +112,7 @@ test(
 
       // 3) Install — needs network the first time for the MCP SDK, then
       //    warm-cache fast.
-      execFileSync(
-        "npm",
+      runNpm(
         ["install", "--no-audit", "--no-fund", "--ignore-scripts", "--prefer-offline", "--loglevel=error"],
         { cwd: consumer, encoding: "utf8" },
       );
@@ -115,7 +130,7 @@ test(
           console.log("OK");
         `,
       );
-      const importRun = spawnSync("node", ["import-smoke.mjs"], { cwd: consumer, encoding: "utf8" });
+      const importRun = spawnSync(process.execPath, ["import-smoke.mjs"], { cwd: consumer, encoding: "utf8" });
       assert.equal(
         importRun.status,
         0,
@@ -123,11 +138,20 @@ test(
       );
       assert.match(importRun.stdout, /OK/);
 
-      // 5) Confirm the CLI is wired and runs.
-      const cliRun = spawnSync("npx", ["strix-mcp-proxy", "--version"], {
-        cwd: consumer,
-        encoding: "utf8",
-      });
+      // 5) Confirm the CLI is wired and runs. Resolve the bin from the INSTALLED
+      //    package's own package.json and run it with node: `npx` is `npx.cmd`
+      //    on Windows and cannot be spawned without a shell, and the shim only
+      //    forwards to this same file.
+      const installedPkg = JSON.parse(
+        readFileSync(path.join(consumer, "node_modules", "@strixgov", "mcp-proxy", "package.json"), "utf8"),
+      );
+      const binRel = typeof installedPkg.bin === "string" ? installedPkg.bin : installedPkg.bin?.["strix-mcp-proxy"];
+      assert.ok(binRel, "installed package declares a strix-mcp-proxy bin");
+      const cliRun = spawnSync(
+        process.execPath,
+        [path.join(consumer, "node_modules", "@strixgov", "mcp-proxy", binRel), "--version"],
+        { cwd: consumer, encoding: "utf8" },
+      );
       assert.equal(
         cliRun.status,
         0,

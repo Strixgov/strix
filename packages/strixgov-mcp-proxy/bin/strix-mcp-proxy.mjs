@@ -88,13 +88,20 @@ try {
     );
   });
 
+  let stopping = false;
   const shutdown = async (signal) => {
+    if (stopping) return;
+    stopping = true;
     console.error(`[strix-proxy] shutting down (${signal})`);
     try { await handle.stop(); } catch { /* best-effort */ }
     process.exit(0);
   };
   process.on("SIGINT", () => shutdown("SIGINT"));
   process.on("SIGTERM", () => shutdown("SIGTERM"));
+  // The client went away. Without this the proxy outlives it, and a call left
+  // waiting could still be approved and run with nobody to receive the result.
+  process.stdin.on("end", () => shutdown("client closed"));
+  process.stdin.on("close", () => shutdown("client closed"));
 } catch (err) {
   console.error(`[strix-proxy] startup failed: ${err.message}`);
   process.exit(1);

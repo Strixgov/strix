@@ -16,7 +16,9 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { randomBytes } from "node:crypto";
 import { guardHome, guardPaths } from "./paths.mjs";
+import { preview, visible } from "./display.mjs";
 
 /** List pending approval requests. Returns [{ requestId, requestedAt, capabilityId, action, argsPreview }]. */
 export async function listPending(opts = {}) {
@@ -31,16 +33,16 @@ export async function listPending(opts = {}) {
       let argsPreview = "";
       try {
         const s = JSON.stringify(req.invocation?.args);
-        argsPreview = s && s.length > 120 ? `${s.slice(0, 117)}...` : (s ?? "");
+        argsPreview = s === undefined ? "" : preview(s, 120);
       } catch {
         argsPreview = "<unserializable>";
       }
       out.push({
         requestId,
-        requestedAt: req.requestedAt,
-        capabilityId: req.capability?.id ?? req.invocation?.capabilityId,
-        risk: req.capability?.risk,
-        action: req.invocation?.action,
+        requestedAt: visible(req.requestedAt),
+        capabilityId: visible(req.capability?.id ?? req.invocation?.capabilityId),
+        risk: visible(req.capability?.risk),
+        action: visible(req.invocation?.action),
         argsPreview,
       });
     } catch {
@@ -51,15 +53,27 @@ export async function listPending(opts = {}) {
   return out;
 }
 
+/** Write a response so the waiting proxy sees all of it or none of it. */
+export async function writeResponse(responsePath, response) {
+  const tmp = `${responsePath}.${randomBytes(6).toString("hex")}.tmp`;
+  await fs.writeFile(tmp, JSON.stringify(response, null, 2), { mode: 0o600 });
+  await fs.rename(tmp, responsePath);
+}
+
 /**
  * Write the response file for a pending request.
  *
  * @param {string} requestId
- * @param {{ approved: boolean, by?: string, reason?: string, env?: NodeJS.ProcessEnv }} opts
+ * @param {{ approved: boolean, by?: string, reason?: string, env?: NodeJS.ProcessEnv, allowUnsignedApproval?: boolean }} opts
  */
 export async function respond(requestId, opts) {
   if (!/^[a-f0-9]{16,64}$/i.test(requestId ?? "")) {
     throw new Error(`strix-guard: '${requestId}' does not look like a request id (hex)`);
+  }
+  // An unsigned approval is not an authenticated decision. Never emit one
+  // without an explicit caller opt-in; denials remain possible without a key.
+  if (opts.approved === true && opts.allowUnsignedApproval !== true) {
+    throw new Error("strix-guard: unsigned approval refused by default; use a signed approver, or explicitly opt in to unsigned development approvals");
   }
   const paths = guardPaths(guardHome(opts.env ?? process.env));
   const requestPath = path.join(paths.approvalsDir, `${requestId}.request.json`);
@@ -77,7 +91,7 @@ export async function respond(requestId, opts) {
     reason: opts.reason ?? (opts.approved ? "USER_APPROVED" : "USER_DENIED"),
   };
   const responsePath = path.join(paths.approvalsDir, `${requestId}.response.json`);
-  await fs.writeFile(responsePath, JSON.stringify(response, null, 2), { mode: 0o600 });
+  await writeResponse(responsePath, response);
 
   // Local-only activation state: record the first human approval moment.
   if (response.approved) {

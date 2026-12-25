@@ -9,7 +9,7 @@ import fs from "node:fs/promises";
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   createApproverKey, readApproverPublic, loadApproverPrivateKey, approveSigned, approverPaths,
   approvalPreimage, describeRequest, sha256Hex, MIN_PASSPHRASE_LENGTH,
@@ -83,8 +83,19 @@ test("approveSigned refuses a request it cannot display", async () => {
   assert.equal(describeRequest("{not json").ok, false);
 });
 
+test("approveSigned says so, and writes nothing, when the call was withdrawn while the passphrase was typed", async () => {
+  const e = await env();
+  await createApproverKey({ passphrase: PASS, env: e.env });
+  const id = "ab".repeat(16);
+  const file = path.join(path.join(e.home, "approvals"), `${id}.request.json`);
+  await fs.writeFile(file, JSON.stringify({ requestId: id, requestedAt: new Date().toISOString(), capability: cap, invocation: inv }));
+  const slow = { ...io(), secret: async () => { await fs.unlink(file); return PASS; } };
+  await assert.rejects(() => approveSigned(id, { io: slow, env: e.env }), /no longer waiting/);
+  assert.deepEqual(await fs.readdir(path.join(e.home, "approvals")), []);
+});
+
 test("the real gateway approver accepts a response signed by Guard, and the identity is the key's label", { skip: !haveGateway && "tool-gateway not alongside (installed copy)" }, async () => {
-  const { fileApprover } = await import(gwPath);
+  const { fileApprover } = await import(pathToFileURL(gwPath).href);
   const e = await env();
   const pub = await createApproverKey({ passphrase: PASS, label: "alice", env: e.env });
   const approvals = guardPaths(e.home).approvalsDir;
@@ -98,7 +109,7 @@ test("the real gateway approver accepts a response signed by Guard, and the iden
 });
 
 test("the agent swapping the request file's content after the proxy wrote it makes the approval fail", { skip: !haveGateway && "tool-gateway not alongside (installed copy)" }, async () => {
-  const { fileApprover } = await import(gwPath);
+  const { fileApprover } = await import(pathToFileURL(gwPath).href);
   const e = await env();
   const pub = await createApproverKey({ passphrase: PASS, env: e.env });
   const approvals = guardPaths(e.home).approvalsDir;
@@ -112,7 +123,7 @@ test("the agent swapping the request file's content after the proxy wrote it mak
 });
 
 test("Guard's signing preimage is byte-identical to the gateway's", { skip: !haveGateway && "tool-gateway not alongside (installed copy)" }, async () => {
-  const gw = await import(path.resolve(here, "../../tool-gateway/src/approval-signing.mjs"));
+  const gw = await import(pathToFileURL(path.resolve(here, "../../tool-gateway/src/approval-signing.mjs")).href);
   const args = { requestId: "c".repeat(32), requestSha256: sha256Hex("x"), approved: true, decidedAt: "2026-11-07T00:00:00.000Z", kid: "0123456789abcdef" };
   assert.equal(approvalPreimage(args), gw.approvalPreimage(args));
 });

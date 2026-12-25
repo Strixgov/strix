@@ -62,7 +62,9 @@ export async function runUninstall(opts = {}) {
       plan.push({ serverId, action: "skip", reason: `proxy config ${cfgPath} is missing or names no upstream; restore this entry from a backup in ${paths.backupsDir}` });
       continue;
     }
-    const restored = { command: up.command, args: Array.isArray(up.args) ? up.args : [], ...(up.env ? { env: up.env } : {}) };
+    // Everything else on the entry is the client's own and stays, including an env the client supplies itself.
+    const { command: _c, args: _a, ...rest } = entry;
+    const restored = { ...rest, command: up.command, args: Array.isArray(up.args) ? up.args : [], ...(up.env ? { env: up.env } : {}) };
     plan.push({ serverId, action: "restore", restored });
   }
 

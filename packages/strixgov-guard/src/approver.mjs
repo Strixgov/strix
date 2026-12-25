@@ -20,6 +20,8 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { guardHome, guardPaths } from "./paths.mjs";
+import { argumentLines, visible } from "./display.mjs";
+import { writeResponse } from "./approvals.mjs";
 
 export const APPROVAL_SIGNATURE_VERSION = "strix-guard-approval/v1";
 const KEY_FILE_AAD = Buffer.from("strix-guard-approver/v1");
@@ -115,15 +117,14 @@ export async function loadApproverPrivateKey({ passphrase, env = process.env }) 
 export function describeRequest(requestText) {
   let req;
   try { req = JSON.parse(requestText); } catch { return { ok: false, lines: ["(request file is not valid JSON; refusing to approve it)"] }; }
-  const args = JSON.stringify(req.invocation?.args, null, 2) ?? "";
   return {
     ok: true,
     lines: [
-      `capability: ${req.capability?.id ?? "?"}   risk: ${req.capability?.risk ?? "?"}   mode: ${req.capability?.mode ?? "?"}`,
-      `action:     ${req.invocation?.action ?? "?"}`,
-      `actor:      ${req.invocation?.actorId ?? "?"}`,
-      `requested:  ${req.requestedAt ?? "?"}`,
-      `arguments:  ${args.length > 2000 ? args.slice(0, 2000) + "\n... (truncated for display; the signature covers all of it)" : args}`,
+      `capability: ${visible(req?.capability?.id)}   risk: ${visible(req?.capability?.risk)}   mode: ${visible(req?.capability?.mode)}`,
+      `action:     ${visible(req?.invocation?.action)}`,
+      `actor:      ${visible(req?.invocation?.actorId)}   (as the agent names itself; not verified)`,
+      `requested:  ${visible(req?.requestedAt)}`,
+      ...argumentLines(req?.invocation?.args),
     ],
   };
 }
@@ -160,7 +161,12 @@ export async function approveSigned(requestId, { io, env = process.env, now = ()
   const decidedAt = now().toISOString();
   const signature = crypto.sign(null, Buffer.from(approvalPreimage({ requestId, requestSha256, approved: true, decidedAt, kid: pub.kid }), "utf8"), privateKey).toString("base64url");
   const response = { approved: true, requestSha256, decidedAt, kid: pub.kid, signature };
+  // Reading and typing take time. If the call timed out or was withdrawn
+  // meanwhile, say so: writing "yes" now would report an approval that never runs.
+  if ((await fs.readFile(requestPath, "utf8").catch(() => null)) === null) {
+    throw new Error(`strix-guard: request '${requestId}' is no longer waiting (the agent gave up or it timed out). Nothing was approved.`);
+  }
   const responsePath = path.join(approvalsDir, `${requestId}.response.json`);
-  await fs.writeFile(responsePath, JSON.stringify(response, null, 2), { mode: 0o600 });
+  await writeResponse(responsePath, response);
   return { requestId, approved: true, kid: pub.kid, label: pub.label, responsePath };
 }

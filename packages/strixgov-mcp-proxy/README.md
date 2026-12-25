@@ -119,6 +119,10 @@ What it does not cover: the pin is over what the server *says* the tool is, not 
 does. The pin file is unsigned, so anyone who can write it can change the pins. The first
 definition the proxy sees is trusted.
 
+**A guess is not a classification.** A tool the capability list does not name is classified from its name, and
+`search_and_replace` begins with "search". If your policy lets LOW calls run, set `classifiedReadsOnly: true`: then
+only a tool the list names with mode `READ` can be LOW.
+
 Related options: `hideDeniedTools: true` leaves tools that policy always denies out of
 `tools/list` (calling one by name is still refused). `rateLimits` takes
 `{ "<capability id or prefix.*>": { "windowMs": 60000, "max": 10 } }` and refuses calls over the limit.
@@ -500,6 +504,13 @@ can't carry — `type` is the JSON-friendly bridge.
 }
 ```
 
+If the client gives up first (its own timeout, a cancel, or a disconnect), the
+request file is removed, a late approval runs nothing, and the call is recorded
+as a signed DENY with `denialReason: "CLIENT_CANCELLED"` (0.3.3+). Check how long
+your client waits for a tool call: if that is shorter than `timeoutMs`, the
+client's limit is the real deadline. The `"terminal"` approver does not observe
+cancellation.
+
 Then write a tiny watcher that approves or denies. Example PowerShell
 sketch (one approval at a time):
 
@@ -572,7 +583,7 @@ Run `strix-mcp-proxy --help` for the full flag list.
 | Per-capability rules + risk overrides | ✓ | — |
 | Approval gate (any approver implementation) | ✓ | — |
 | Local-mode signed receipts (in-memory or JSONL) | ✓ | — |
-| Connected mode (sync receipts to `strixgov.com`) | ✓ programmatic only via `startProxy({ connectedMode })` | JSON config: planned |
+| Connected mode (sync receipts to `strixgov.com`) | ✓ on when both `STRIX_API_KEY` and `STRIX_TENANT_ID` are in the environment, or via `startProxy({ connectedMode })`; `"connectedMode": false` in the config keeps it off whatever the environment holds | — |
 | Mode 1 (Observed) | ✓ | — |
 | Mode 2 (Approval-Gated) | ✓ (file approvals can require an Ed25519-signed response from a listed approver key, 0.2.3+) | — |
 | **Mode 3 (Capability-Enforced) — `execution_authorization_v1` token mint + transport** | — | planned |

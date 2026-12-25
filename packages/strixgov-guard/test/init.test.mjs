@@ -91,7 +91,7 @@ test("init wraps servers, backs up the config, and moves the upstream verbatim",
 
     // Client config now spawns the proxy.
     const rewritten = JSON.parse(await fs.readFile(f.configPath, "utf8"));
-    assert.equal(rewritten.mcpServers.notion.command, "npx");
+    assert.equal(rewritten.mcpServers.notion.command, process.platform === "win32" ? "cmd" : "npx");
     assert.ok(rewritten.mcpServers.notion.args.includes(`@strixgov/mcp-proxy@${PROXY_VERSION}`));
 
     // Proxy config carries the upstream verbatim (incl. env) + approval gate.

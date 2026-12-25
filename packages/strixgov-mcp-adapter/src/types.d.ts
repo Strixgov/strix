@@ -44,6 +44,8 @@ export interface GovernMCPServerOptions {
   keyRing?: import("@strixgov/tool-gateway").KeyRing;
   storagePath?: string;
   outcomeStorage?: import("@strixgov/tool-gateway").OutcomeStorageDriver;
+  /** Replaces the built-in classification. Receives the tool as listTools returned it. */
+  classify?: (tool: { name: string; description?: string; annotations?: Record<string, unknown> }) => ToolCapability;
   connectedMode?: {
     kernelUrl: string;
     apiKey: string;

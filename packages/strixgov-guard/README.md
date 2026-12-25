@@ -55,8 +55,12 @@ you decide or it times out to DENY).
 
 | Server | Policy |
 |---|---|
-| Known servers (Notion, GitHub, Slack, Linear, Postgres, filesystem, email) | Pre-classified capability pack: low-risk reads **ALLOW**, everything else **APPROVAL_REQUIRED** |
+| Known servers (Notion, GitHub, Slack, Linear, Postgres, filesystem, email) | The reads named in the capability pack **ALLOW**, everything else **APPROVAL_REQUIRED**. A tool the pack does not name is held, whatever its name suggests |
 | Unknown servers | **APPROVAL_REQUIRED** for every call until classified |
+
+A known server is recognised by a word in its name or package, so a server you
+call `github` gets the GitHub pack even if it is a different program. Its tools
+that share a name with a pack read (`get_issue`) then run without asking.
 
 Timeout without a decision → **DENY**. Guard never defaults a write to
 silent-allow.
@@ -134,6 +138,11 @@ proxy configs that accept plain response files in `~/.strix-guard/approvals/`.
 agent with shell or file-write access, and Guard does not check who wrote it:
 the approver name in the receipt is whatever the file says. Use it only where
 the agent cannot write to that directory, for example in a short trial.
+When using that development mode, `approve` additionally requires an explicit
+`--unsigned-approvals` flag **for each approval**. Without a usable signing
+key, an unflagged `approve` refuses without writing a response. `deny`
+remains available. This CLI check does not authenticate an unsigned response
+or prevent an agent from writing directly to the approvals directory.
 
 Stronger assurance requires that the agent never holds the protected
 resource's credentials and that the resource itself authorizes only the
@@ -146,6 +155,8 @@ governed path. Guard is a developer-side control, not that boundary.
   servers/<id>.json    per-server proxy config (your upstream command moves here verbatim)
   approvals/           request/response files — the decision channel
   receipts/<id>/       Ed25519-signed receipts per server
+                       (<id> is the server's name; if another config uses the same name for a
+                       different server, or the name is not a safe file name, a short hash is added)
   approver/            your approver key (private half encrypted under your passphrase)
   state.json           local-only activation timestamps
   coverage.json        latest coverage-audit report
@@ -154,7 +165,7 @@ governed path. Guard is a developer-side control, not that boundary.
 ```
 
 Generated client entries launch a pinned `@strixgov/mcp-proxy` version
-(0.3.2), and that proxy pins its Strix dependencies (tool-gateway, mcp-adapter,
+(0.3.3), and that proxy pins its Strix dependencies (tool-gateway, mcp-adapter,
 capabilities-mcp-common) exactly, so a new Strix release does not change what an
 existing install runs. Third-party dependencies, such as the MCP SDK, still
 resolve within their declared ranges when `npx` installs the proxy.

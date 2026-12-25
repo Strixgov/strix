@@ -167,6 +167,7 @@ export const CONFIG_KEYS = Object.freeze([
   "serverId", "upstream", "upstreamCredentials", "capabilities", "policy", "approval",
   "storagePath", "keyPath", "toolPinning", "hideDeniedTools", "repinTools", "rateLimits",
   "secretScanning", "hooks", "shadowDiscovery", "argumentRules", "auditLog", "telemetry",
+  "classifiedReadsOnly", "connectedMode",
 ]);
 
 function validateConfig(cfg, abs) {
@@ -232,10 +233,13 @@ function validateConfig(cfg, abs) {
       throw new Error(`loadConfig: '${abs}' 'hooks.timeoutMs' must be a positive integer`);
     }
   }
-  for (const flagName of ["hideDeniedTools", "repinTools"]) {
+  for (const flagName of ["hideDeniedTools", "repinTools", "classifiedReadsOnly"]) {
     if (cfg[flagName] !== undefined && typeof cfg[flagName] !== "boolean") {
       throw new Error(`loadConfig: '${abs}' '${flagName}' must be a boolean if present`);
     }
+  }
+  if (cfg.connectedMode !== undefined && cfg.connectedMode !== false) {
+    throw new Error(`loadConfig: '${abs}' 'connectedMode' can only be false here (it turns the hosted receipt copy off); it is turned on with STRIX_API_KEY and STRIX_TENANT_ID`);
   }
   if (cfg.auditLog !== undefined && typeof cfg.auditLog !== "boolean" && (typeof cfg.auditLog !== "string" || cfg.auditLog === "")) {
     throw new Error(`loadConfig: '${abs}' 'auditLog' must be true, or a file path, if present`);
