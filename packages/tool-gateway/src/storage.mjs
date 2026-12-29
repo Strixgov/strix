@@ -22,6 +22,7 @@ import { expandTilde } from "./paths.mjs";
 const DEFAULT_STORAGE_DIR = path.join(os.homedir(), ".strix-gateway");
 const RECEIPTS_FILE = "receipts.jsonl";
 const SNAPSHOTS_FILE = "snapshots.jsonl";
+const APPROVALS_FILE = "signed-approvals.jsonl";
 const LOCK_FILE = "chain.lock";
 const LOCK_WAIT_MS = 15_000;
 // The lock is held for one read and one append. A lock older than this was
@@ -35,7 +36,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  */
 export class JsonlStorage {
   /**
-   * @param {{ dir?: string, file?: string, snapshotsFile?: string }} [opts]
+   * @param {{ dir?: string, file?: string, snapshotsFile?: string, approvalsFile?: string }} [opts]
    */
   constructor(opts = {}) {
     this.dir = expandTilde(opts.dir ?? DEFAULT_STORAGE_DIR);
@@ -44,6 +45,7 @@ export class JsonlStorage {
       this.dir,
       opts.snapshotsFile ?? SNAPSHOTS_FILE,
     );
+    this.approvalsFile = path.join(this.dir, opts.approvalsFile ?? APPROVALS_FILE);
     /** @type {Promise<void>} */
     this._writeLock = Promise.resolve();
     this._snapshotLock = Promise.resolve();
@@ -80,6 +82,19 @@ export class JsonlStorage {
     } finally {
       release();
     }
+  }
+
+  /**
+   * Append one signed approval to signed-approvals.jsonl. Kept apart from the
+   * receipts because it holds the call's arguments, which receipts only hash,
+   * and because receipts may be synced elsewhere. The gateway calls this under
+   * its chain lock, one at a time.
+   *
+   * @param {import("./types.d.ts").ApprovalEvidence} record
+   */
+  async appendApprovalEvidence(record) {
+    await this._init();
+    await fs.appendFile(this.approvalsFile, JSON.stringify(record) + "\n", { mode: 0o600 });
   }
 
   /**
@@ -201,6 +216,29 @@ export class JsonlStorage {
 }
 
 /**
+ * Second copy of the receipt chain's position, for `receiptWitness`. Each line
+ * is a receipt id, its chain hash and its time: no call details. Useful only if
+ * whoever can edit the receipts cannot edit this file, so keep it on another
+ * disk, host or account. The folder must already exist: creating it could
+ * quietly write to the local disk when a remote one is not mounted.
+ *
+ * @param {string} file
+ */
+export function fileReceiptWitness(file) {
+  return {
+    async append(head) {
+      const handle = await fs.open(file, "a", 0o600);
+      try {
+        await handle.writeFile(JSON.stringify(head) + "\n");
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+    },
+  };
+}
+
+/**
  * In-memory store. Useful for tests; never use in production — receipts
  * are lost on process exit, defeating the proof chain.
  *
@@ -214,6 +252,15 @@ export class MemoryStorage {
 
   async appendReceipt(receipt) {
     this._receipts.push(receipt);
+  }
+
+  /** @param {import("./types.d.ts").ApprovalEvidence} record */
+  async appendApprovalEvidence(record) {
+    (this._approvals ??= []).push(record);
+  }
+
+  async listApprovalEvidence() {
+    return (this._approvals ?? []).slice();
   }
 
   async lastReceipt() {

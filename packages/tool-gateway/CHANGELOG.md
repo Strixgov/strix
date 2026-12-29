@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.6] - 2026-12-25
+
+### Added
+- `fileApprover` accepts `serverId` and names it in the request file, so the approver sees and signs which server a call is for.
+
+## [0.5.5] - 2026-12-25
+
+### Added
+- `receiptWitness` writes a second copy of each receipt's id and chain hash before the call runs, so a removed last receipt can be noticed. If the copy cannot be written within 3 seconds the call is refused (`RECEIPT_WITNESS_FAILED`). `fileReceiptWitness(path)` appends to a file. Off by default. No receipt field changes.
+- The executor passed to `execute` gets `{ receipt }` as a second argument, and an MCP handler gets `{ receiptId }`, so a tool can record which receipt allowed its change.
+- `approval.keepEvidence: true` keeps each signed approval in `signed-approvals.jsonl` beside the receipts, so who approved a call can be checked later; before, the signed answer was deleted once read. Off by default because the file holds the call's arguments. The approval is stored before the receipt. If it is unsigned, describes a different call from the one about to run, or cannot be written, the call is denied (`APPROVAL_EVIDENCE_FAILED`). It is never sent in connected mode. The signed receipt is unchanged. Custom storage drivers need `appendApprovalEvidence()`; startup fails without it.
+
 ## [0.5.4] - 2026-12-24
 
 - **Processes sharing a receipt directory now write one unbroken chain.** Two editor windows on the same MCP server start two gateways on the same files. Each read the last receipt and appended without seeing the other, so the chain forked and `strix-verify chain` failed on receipts nobody had touched (each signature still verified). The read and the append now happen under a lock file, `chain.lock`. If the lock cannot be taken within 15 seconds the receipt is not written and the call does not run. A lock left by a process that died is cleared after 10 seconds. Receipts already forked stay forked.

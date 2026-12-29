@@ -170,7 +170,7 @@ function previewArgs(args) {
  * The on-disk schema:
  *
  *   request.json:
- *     { requestId, requestedAt, capability: {id,name,risk,mode},
+ *     { requestId, requestedAt, serverId?, capability: {id,name,risk,mode},
  *       invocation: {capabilityId,action,args,actorId,actorRole} }
  *
  *   response.json (you write this out-of-band):
@@ -188,6 +188,7 @@ function previewArgs(args) {
  *   requestDir?: string,
  *   timeoutMs?: number,
  *   pollIntervalMs?: number,
+ *   serverId?: string,        // named in the request, so the approver sees and signs it
  *   onRequestWritten?: (requestPath: string, requestId: string) => void | Promise<void>,
  * }} [opts]
  */
@@ -211,6 +212,7 @@ export function fileApprover(opts = {}) {
     let requestPath;
     let responsePath;
     let requestSha256;
+    let requestText;
 
     const cleanup = async () => {
       if (requestPath) await fs.unlink(requestPath).catch(() => {});
@@ -227,6 +229,9 @@ export function fileApprover(opts = {}) {
         requestId,
         requestedAt: new Date().toISOString(),
         timeoutMs: effectiveTimeout,
+        // Which server this is for. Capability ids come from shared packs, so
+        // two servers can carry the same one; the approver has to see the name.
+        ...(opts.serverId ? { serverId: opts.serverId } : {}),
         capability: {
           id: capability.id,
           name: capability.name,
@@ -242,7 +247,7 @@ export function fileApprover(opts = {}) {
           actorRole: invocation.actorRole,
         },
       };
-      const requestText = JSON.stringify(request, null, 2);
+      requestText = JSON.stringify(request, null, 2);
       requestSha256 = sha256Hex(requestText);
       await fs.writeFile(requestPath, requestText, {
         mode: 0o600,
@@ -280,6 +285,12 @@ export function fileApprover(opts = {}) {
             approved: true,
             reason: "USER_APPROVED",
             approvedBy: `${v.approver.label} [key ${v.approver.kid.slice(0, 8)}]`,
+            // What the approver signed. The gateway stores it only when
+            // `approval.keepEvidence` is on; it carries the call's arguments.
+            evidence: {
+              request: requestText,
+              response: { approved: true, decidedAt: resp.decidedAt, kid: v.approver.kid, signature: resp.signature },
+            },
           };
         }
         if (resp && resp.approved === true) {

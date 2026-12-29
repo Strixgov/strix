@@ -140,8 +140,23 @@ the record claims. No client-side coordination is required.
 
 These are **public contract** guarantees, not implementation details:
 
-- **No kid reuse.** Once a kid string has appeared in the public JWKS,
-  the same string will never refer to a different keypair. Period.
+- **No new kid reuse.** A newly issued kid is never assigned to a
+  different keypair.
+- **Documented historical exception.** The published JWKS preserves
+  explicitly documented historical key-ID collisions and aliases where they
+  are required to keep previously issued evidence verifiable. `strix-prod-2026-05`
+  is the live instance: it carries both a retired Academy signing key and the
+  canonical Strix production key under its May-2026 label, because records
+  exist under each and `signingKeyId` is inside the frozen signed payload and
+  cannot be corrected. For such a kid the verifier evaluates **every**
+  public-key candidate bound to it — resolution returns the union of exact and
+  case-folded matches, and acceptance is on the first candidate that
+  validates, so **verification does not depend on JWKS entry ordering**.
+  `_meta.distinctKeyCount` and `_meta.aliasedKidGroups` publish the current
+  aliasing so entry count is never mistaken for key count.
+- **A label is not a rotation.** A kid label or alias does not, by itself,
+  establish a key rotation event or signing-environment isolation. One
+  unrotated key may appear under several labels.
 - **Append-only kids within a contract version.** New kids are added;
   retired kids are removed only after the retention window. The
   ordering of `keys[]` is not guaranteed; consumers must look up by kid.
@@ -152,8 +167,11 @@ These are **public contract** guarantees, not implementation details:
   existing kid pattern requires a `contractVersion` bump and a
   migration window.
 - **Mirror parity.** Any official Strix-hosted mirror of the JWKS
-  (e.g., `app.academytn.com/.well-known/strix-jwks.json`) returns the
-  byte-identical response. Cross-mirror drift is a bug, not a feature.
+  (e.g., `app.academytn.com/.well-known/strix-jwks.json`) returns the same
+  `keys` set and the same `_meta` contract. The response body carries a
+  per-request `_meta.servedAt` timestamp, so responses are identical in
+  content but not byte-for-byte; parity is asserted on content. Any other
+  cross-mirror drift is a bug, not a feature.
 
 ---
 

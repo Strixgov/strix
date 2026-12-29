@@ -62,6 +62,7 @@ export {
 } from "./keyring.mjs";
 export {
   JsonlStorage,
+  fileReceiptWitness,
   MemoryStorage,
   DEFAULT_STORAGE_DIR,
 } from "./storage.mjs";

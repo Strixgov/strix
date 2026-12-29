@@ -1,6 +1,6 @@
 {
   "name": "@strixgov/tool-gateway",
-  "version": "0.5.4",
+  "version": "0.5.6",
   "description": "Local-first governed tool execution gateway for AI agents. Read/write classification, policy evaluation, signed execution receipts, multi-key rotation with cross-signed chain snapshots, per-capability rate limits, threshold-based escalation, file/webhook approvers, signed shared capability registry, and opt-in connected mode (v0.4-stable wire format with timestamp+nonce replay defense) for upstream sync — no Strix account required, local-first by default.",
   "license": "MIT",
   "type": "module",
@@ -36,6 +36,7 @@
     "LICENSE",
     "scripts/run-tests.mjs",
     "test/adapters.test.mjs",
+    "test/approval-evidence.test.mjs",
     "test/approval-signing.test.mjs",
     "test/approval.test.mjs",
     "test/canonical.test.mjs",
@@ -46,6 +47,7 @@
     "test/outcomes.test.mjs",
     "test/policy-no-widening.test.mjs",
     "test/policy.test.mjs",
+    "test/receipt-witness.test.mjs",
     "test/receipts.test.mjs",
     "test/semgrep-durable-ledger.test.mjs",
     "test/semgrep-pinned.test.mjs",

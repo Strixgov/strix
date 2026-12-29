@@ -76,8 +76,20 @@ export interface ApprovalResult {
     | "TIMEOUT"
     | "PROMPT_FAILED"
     | "APPROVAL_UNSIGNED"
-    | "APPROVAL_SIGNATURE_INVALID";
+    | "APPROVAL_SIGNATURE_INVALID"
+    | "APPROVAL_EVIDENCE_FAILED";
   approvedBy?: string;
+  /** Present when the approver signed. Holds the call's arguments. */
+  evidence?: Pick<ApprovalEvidence, "request" | "response">;
+}
+
+/** One line of signed-approvals.jsonl: what an approver signed, for one receipt. */
+export interface ApprovalEvidence {
+  schemaVersion: "1";
+  receiptId: string;
+  /** Exact bytes of the request the approver signed, including the call's arguments. */
+  request: string;
+  response: { approved: true; decidedAt: string; kid: string; signature: string };
 }
 
 /** Current pre-execution authorization receipt schema. */
@@ -241,7 +253,23 @@ export interface StorageDriver {
   getReceipt(receiptId: string): Promise<Receipt | null>;
   appendSnapshot?(snapshot: ChainSnapshot): Promise<void>;
   listSnapshots?(): Promise<ChainSnapshot[]>;
+  /** Required when `approval.keepEvidence` is on. */
+  appendApprovalEvidence?(record: ApprovalEvidence): Promise<void>;
 }
+
+/** One line of the second copy kept by `receiptWitness`. */
+export interface ReceiptHead {
+  receiptId: string;
+  proofChainHash: string;
+  timestamp: string;
+}
+
+export interface ReceiptWitness {
+  append(head: ReceiptHead): Promise<void>;
+}
+
+/** Appends to a file. Keep it where whoever can edit the receipts cannot write. */
+export function fileReceiptWitness(file: string): ReceiptWitness;
 
 export interface OutcomeStorageDriver {
   appendOutcome(outcome: ExecutionOutcome): Promise<void>;
@@ -312,6 +340,11 @@ export interface GatewayOptions {
   signingKey?: SigningKey;
   keyRing?: KeyRing;
   storage: StorageDriver;
+  /**
+   * A second copy of each receipt's id and chain hash, written before the
+   * receipt. When set, an allowed call that cannot be witnessed is denied.
+   */
+  receiptWitness?: ReceiptWitness;
   toolName?: string;
   rateLimiter?: RateLimiter;
   escalation?: EscalationOptions;
@@ -322,6 +355,12 @@ export interface GatewayOptions {
     enabled?: boolean;
     timeoutMs?: number;
     autoApprove?: boolean;
+    /**
+     * Keep each signed approval beside the receipts, so who approved can be
+     * checked later. Off by default: it stores the call's arguments. When on,
+     * an approval that cannot be stored denies the call.
+     */
+    keepEvidence?: boolean;
     prompt?: (
       capability: ToolCapability,
       invocation: ToolInvocation,
@@ -443,6 +482,8 @@ export function canonicalReceiptPayload(
 export function computePolicyVersion(ruleset: PolicyRuleset): string;
 
 export function fileApprover(opts?: {
+  /** Named in the request file, so the approver sees and signs which server it is for. */
+  serverId?: string;
   requestDir?: string;
   timeoutMs?: number;
   pollIntervalMs?: number;

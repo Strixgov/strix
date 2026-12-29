@@ -31,11 +31,18 @@
 
 import { EventEmitter } from "node:events";
 import { PolicyEngine } from "./policy.mjs";
-import { issueReceipt, GENESIS_PROOF_CHAIN_HASH } from "./receipts.mjs";
+import { computeInvocationHash, issueReceipt, newReceiptId, GENESIS_PROOF_CHAIN_HASH } from "./receipts.mjs";
 import { terminalApprove } from "./approval.mjs";
 import { issueSnapshot } from "./snapshots.mjs";
 import { RateLimiter } from "./rate-limit.mjs";
 import { ConnectedSyncer } from "./connected-mode.mjs";
+
+/**
+ * The second copy is written while the receipt chain is locked. Another process
+ * treats a lock older than 10 s (storage.mjs, LOCK_STALE_MS) as abandoned, so a
+ * slow disk must give up well before that or the chain would split.
+ */
+const WITNESS_TIMEOUT_MS = 3_000;
 
 export class Gateway extends EventEmitter {
   /**
@@ -56,6 +63,10 @@ export class Gateway extends EventEmitter {
       throw new Error("Gateway: keyRing has no active signing key");
     }
     this.storage = options.storage;
+    this.receiptWitness = options.receiptWitness ?? null;
+    if (this.receiptWitness && typeof this.receiptWitness.append !== "function") {
+      throw new TypeError("Gateway: receiptWitness needs an append() function");
+    }
     this.toolName = options.toolName ?? "strix-gateway";
     this.tenantId = options.tenantId ?? "local";
     this.environment = options.environment ?? "local";
@@ -111,7 +122,20 @@ export class Gateway extends EventEmitter {
       timeoutMs: ap.timeoutMs ?? 60_000,
       autoApprove: ap.autoApprove === true,
       prompt: ap.prompt ?? terminalApprove,
+      keepEvidence: ap.keepEvidence === true,
     };
+    if (ap.keepEvidence !== undefined && typeof ap.keepEvidence !== "boolean") {
+      throw new TypeError("Gateway: approval.keepEvidence must be true or false");
+    }
+    if (this.approval.keepEvidence) {
+      // Refuse at startup, not at the first approval, when no proof could be kept.
+      if (this.approval.autoApprove) {
+        throw new Error("Gateway: approval.keepEvidence cannot be combined with autoApprove (nobody signs)");
+      }
+      if (typeof this.storage?.appendApprovalEvidence !== "function") {
+        throw new Error("Gateway: approval.keepEvidence needs a storage driver with appendApprovalEvidence()");
+      }
+    }
 
     /** Serializes the read-prev → issue → append cycle. */
     this._chainLock = Promise.resolve();
@@ -246,6 +270,9 @@ export class Gateway extends EventEmitter {
         });
         receipt.approvalReason = "USER_DENIED";
         receipt.tool = this.toolName;
+        // Nothing runs either way, so a refusal is stored even if this fails. The
+        // verifier then reports a receipt the second copy does not have.
+        await this._witness(receipt);
         await this.storage.appendReceipt(receipt);
       });
     } finally {
@@ -390,6 +417,52 @@ export class Gateway extends EventEmitter {
     return { valid: true };
   }
 
+  /** Tell the second copy about a receipt. True when there is none to tell. */
+  async _witness(receipt) {
+    if (!this.receiptWitness) return true;
+    let timer;
+    try {
+      await Promise.race([
+        this.receiptWitness.append({
+          receiptId: receipt.receiptId,
+          proofChainHash: receipt.proofChainHash,
+          timestamp: receipt.timestamp,
+        }),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error(`the second receipt copy did not answer within ${WITNESS_TIMEOUT_MS} ms`)), WITNESS_TIMEOUT_MS);
+        }),
+      ]);
+      return true;
+    } catch (err) {
+      this._safeEmit("error", { receipt, err });
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Store what the approver signed. Returns false (the caller denies) when
+   * there is no signed answer, when it describes a different call from the one
+   * about to run, or when it cannot be written.
+   */
+  async _keepApprovalEvidence(receiptId, invocation, evidence) {
+    try {
+      if (typeof evidence?.request !== "string" || typeof evidence?.response?.signature !== "string") return false;
+      const signedCall = JSON.parse(evidence.request).invocation;
+      if (computeInvocationHash(signedCall) !== computeInvocationHash(invocation)) return false;
+      await this.storage.appendApprovalEvidence({
+        schemaVersion: "1",
+        receiptId,
+        request: evidence.request,
+        response: evidence.response,
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   /**
    * Governed execution.
    *
@@ -480,7 +553,18 @@ export class Gateway extends EventEmitter {
       await this._withChainLock(async () => {
         const last = await this.storage.lastReceipt();
         const previousChainHash = last?.proofChainHash ?? GENESIS_PROOF_CHAIN_HASH;
-        receipt = issueReceipt({
+        const receiptId = newReceiptId();
+        // Stored before the receipt, so an ALLOW is never recorded without the
+        // approval behind it. If it cannot be stored, the call does not run.
+        if (this.approval.keepEvidence && approval?.approved === true) {
+          if (!(await this._keepApprovalEvidence(receiptId, invocation, approval.evidence))) {
+            finalDecision = "DENY";
+            denialReason = "APPROVAL_EVIDENCE_FAILED";
+            approval = { approved: false, reason: "APPROVAL_EVIDENCE_FAILED" };
+          }
+        }
+        const issue = (id) => issueReceipt({
+          receiptId: id,
           invocation,
           capability: cap,
           decision: finalDecision,
@@ -493,6 +577,13 @@ export class Gateway extends EventEmitter {
           environment: this.environment,
           denialReason: finalDecision === "DENY" ? (denialReason ?? "DENIED") : undefined,
         });
+        receipt = issue(receiptId);
+        // Second copy first: a call never runs on a receipt that could vanish unnoticed.
+        if (!(await this._witness(receipt)) && finalDecision === "ALLOW") {
+          finalDecision = "DENY";
+          denialReason = "RECEIPT_WITNESS_FAILED";
+          receipt = issue(newReceiptId());
+        }
         await this.storage.appendReceipt(receipt);
       });
     } finally {
@@ -517,7 +608,11 @@ export class Gateway extends EventEmitter {
         decision: finalDecision,
         receipt,
         error: {
-          code: rateLimitReason || evaluation.reason || "DENIED",
+          code:
+            rateLimitReason ||
+            (["APPROVAL_EVIDENCE_FAILED", "RECEIPT_WITNESS_FAILED"].includes(denialReason) ? denialReason : null) ||
+            evaluation.reason ||
+            "DENIED",
           message: rateLimitReason
             ? `Execution rate-limited (${rateLimitReason})`
             : `Execution denied (rule: ${evaluation.matchedRule}, risk: ${cap.risk})`,
@@ -526,7 +621,7 @@ export class Gateway extends EventEmitter {
     }
 
     try {
-      const result = await executor(invocation.args);
+      const result = await executor(invocation.args, { receipt });
       return { ok: true, decision: "ALLOW", receipt, result };
     } catch (err) {
       this._safeEmit("error", { receipt, err, invocation });

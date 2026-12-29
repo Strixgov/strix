@@ -175,7 +175,7 @@ export function governedMcpClient(gateway, client, opts = {}) {
  *
  * @param {import("../gateway.mjs").Gateway} gateway
  * @param {{
- *   handler: (name: string, args: unknown) => Promise<unknown>,
+ *   handler: (name: string, args: unknown, ctx?: { receiptId: string }) => Promise<unknown>,
  *   listTools: () => Promise<Array<{ name: string, description?: string }>>,
  *   serverId?: string,
  * }} server
@@ -214,7 +214,7 @@ export function governedMcpServer(gateway, server, opts = {}) {
         actorId: callerCtx.actorId,
         actorRole: callerCtx.actorRole,
       },
-      () => server.handler(name, args),
+      (_args, { receipt }) => server.handler(name, args, { receiptId: receipt.receiptId }),
     );
   }
 
