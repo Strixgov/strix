@@ -4,6 +4,54 @@ All notable changes to `@strixgov/guard` are documented here.
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-25
+
+Launches `@strixgov/mcp-proxy` 0.3.5. With 0.3.1, ordinary reads such as `read_text_file` on the official filesystem
+server waited for approval, because its proxy knew fewer reads. Run `npx @strixgov/guard@0.3.2 init` again for each
+client and restart it.
+
+### Security
+- **`coverage --strict` passed while Claude Code ran an unwrapped server.** Claude Code keeps servers added with
+  `claude mcp add` in `~/.claude.json`, and a local-scope one replaces the wrapped `.mcp.json` server of the same name.
+  Guard did not read that file, so writes could run unapproved while it reported nothing direct. It now reads local and
+  user scope, including from a subfolder or a git worktree. All earlier versions are affected. Reported by an outside
+  reviewer.
+- `coverage` reports a server whose settings still let a write named like a read through.
+- `coverage --strict` passed when a wrapped server's proxy config let writes run without asking (automatic approvals, or
+  MEDIUM or higher set to `ALLOW`). It now reports `RUNS_WITHOUT_APPROVAL`.
+- Blank-looking characters (Hangul filler, Braille blank and similar) in a waiting call are shown as escapes.
+
+### Fixed
+- An entry that Guard 0.2.0 or earlier wrapped with `${VAR}` in `env` stayed broken after upgrading: the server kept
+  receiving the literal text. `init` moves those values, and only those, back to the client config.
+- The client config is replaced in one step, so a crash cannot leave it half written.
+- One malformed request no longer stops the browser page showing the others.
+
+### Added
+- `init --remote` also wraps remote (streamable HTTP) servers that need no login or take a token in a header. The token
+  stays in your client config; Guard keeps it out of its own proxy config, though the backup of your original config
+  holds it. Without the flag, remote servers are left alone and listed as not governed. Servers you sign in to through
+  a browser cannot be wrapped.
+- The approver sees which server a call is for, in the terminal and on the page (needs proxy 0.3.5).
+
+## [0.3.1] - 2026-12-25
+
+### Security
+- **0.3.0 did not deliver two protections it announced.** It launches `@strixgov/mcp-proxy@0.3.3`, which ignored
+  `classifiedReadsOnly` and `connectedMode: false` in a config file. A write named like a read still ran without a
+  person on known servers, and receipts were still copied to a hosted Strix when its credentials were in the
+  environment. This version launches proxy 0.3.4 and refuses to be published with an older one. Run
+  `npx @strixgov/guard@0.3.1 init` again and restart your MCP client; until you do, your servers keep the old proxy.
+  `init` updates one client config per run: repeat it with `--config <path>` for every other client.
+- `coverage` (also run by `init`) now reports `PROXY_OUTDATED`, and `--strict` exits 2, when an entry still launches a
+  proxy older than 0.3.4. Before, a second client left on the old proxy was reported as covered.
+
+### Added
+- `strix-guard page`: approve or deny waiting calls in a browser on the same computer. Shows the tool name in
+  plain words, every argument, the risk and the time left. Each approval asks for the passphrase and is signed
+  over the exact request that was shown. Loopback only; the printed link carries a random code, new each run. Needs an
+  approver key.
+
 ## [0.3.0] - 2026-12-24
 
 A minor version, not a patch: the newly pinned proxy refuses calls that 0.2.0

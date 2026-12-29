@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.5] - 2026-12-25
+
+### Fixed
+- Pins `@strixgov/capabilities-mcp-common` 0.1.3, which lists the reads that current filesystem, GitHub and Slack servers
+  offer. 0.3.4 pins 0.1.2, so with `classifiedReadsOnly` an ordinary `read_text_file` waited for a person.
+
+### Changed
+- With `classifiedReadsOnly`, a tool the pack lists as a read asks when its server declares `readOnlyHint: false`.
+
+### Added
+- Approval requests name the server (`serverId`), inside the bytes the approver signs. Capability ids come from shared
+  packs, so two servers could show the approver the same one. Needs `@strixgov/tool-gateway` 0.5.6.
+
+## [0.3.4] - 2026-12-25
+
+### Security
+- **In 0.3.3, `classifiedReadsOnly` and `connectedMode: false` did nothing when set in a config file.** The file was
+  accepted, `--validate` passed, and the command-line program dropped both. Guard 0.3.0 relies on them, so with it a
+  write named like a read (`search_and_replace`) ran without a person, and receipts were still copied to a hosted Strix
+  when `STRIX_API_KEY` and `STRIX_TENANT_ID` were set. Programs calling `startProxy()` directly were not affected.
+
+### Added
+- `personalData` hides listed fields, emails, phone numbers, US social security numbers and card numbers in results, errors and hook output. Off by default. Works by field name and format, so it does not find names in prose.
+- `receiptWitnessFile` keeps a second copy of each receipt's id and chain hash outside `storagePath`; a call is refused if it cannot be written. `forwardReceiptId` sends the receipt id upstream in `_meta["com.strixgov/receipt-id"]`. Both off by default.
+- The command-line program now passes every setting in the config file to the proxy instead of a hand-kept list, so a new setting cannot be validated and then ignored.
+- `approval.keepEvidence: true` keeps each signed approval in `<storagePath>/signed-approvals.jsonl`. Needs `requireSignedResponse`; startup refuses it without. `--validate` warns that the file holds call arguments.
+
 ## [0.3.3] - 2026-12-24
 
 ### Fixed

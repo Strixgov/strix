@@ -29,10 +29,10 @@
  *
  * What is NOT in this pack (deliberately):
  *
- *   - `delete_*` / `remove_*` / `unlink` — the reference server does not
- *     ship a delete tool. If your fork adds one, the heuristic fallback
- *     in `@strixgov/tool-gateway` classifies it CRITICAL WRITE and the
- *     fail-closed `default: "DENY"` policy blocks it. If you want to
+ *   - `delete_*` / `remove_*` / `unlink` — version 2.5.0 of the
+ *     server ships `delete_file` and `delete_directory`. The heuristic fallback
+ *     in `@strixgov/tool-gateway` classifies them CRITICAL WRITE and the
+ *     fail-closed `default: "DENY"` policy blocks them. If you want to
  *     explicitly allow scoped deletes, add a per-capability rule in your
  *     policy — don't extend this pack.
  *   - `symlink` / `chmod` / `chown` — same: not in the reference server,
@@ -129,5 +129,28 @@ export const filesystemCapabilities = Object.freeze([
     risk: "HIGH",
     mode: "WRITE",
     description: "Move or rename a file. May silently clobber an existing file at the destination.",
+  },
+
+  // ── Reads added since: each marked readOnlyHint: true by server-filesystem 2.5.0 ──
+  {
+    id: "mcp.filesystem.read_text_file",
+    name: "read_text_file",
+    risk: "LOW",
+    mode: "READ",
+    description: "Read a file as text. The current name for read_file.",
+  },
+  {
+    id: "mcp.filesystem.read_media_file",
+    name: "read_media_file",
+    risk: "LOW",
+    mode: "READ",
+    description: "Read an image or audio file.",
+  },
+  {
+    id: "mcp.filesystem.list_directory_with_sizes",
+    name: "list_directory_with_sizes",
+    risk: "LOW",
+    mode: "READ",
+    description: "List a directory with file sizes.",
   },
 ]);

@@ -2,6 +2,7 @@
  * Classification as it is ENFORCED on a call, not only as the resolver reports
  * it. Real MCP client and server over in-memory transports.
  */
+import { createCapabilityResolver } from "../src/tool-guard.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -11,6 +12,10 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { createRequire } from "node:module";
+import http from "node:http";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { startProxy, loadConfig } from "../src/index.mjs";
 import { buildWebhookPayload } from "../src/webhook-approver.mjs";
 
@@ -112,4 +117,48 @@ test("the webhook message shows the arguments, redacts credentials, and cannot b
   assert.match(text, /"to":"acct"/);
   assert.doesNotMatch(text, /ghp_a1B2/);
   assert.equal(text.split("\n").length, 9);
+});
+
+test("both settings work from a config file through the command-line program", async () => {
+  // 0.3.3 accepted them in the file and dropped them on the way to the proxy. This is the path Guard uses.
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "strix-class-cli-"));
+  const sdk = (p) => JSON.stringify(pathToFileURL(createRequire(import.meta.url).resolve(`@modelcontextprotocol/sdk/${p}`)).href);
+  const ran = path.join(dir, "ran");
+  await fs.writeFile(path.join(dir, "up.mjs"), `
+import fs from "node:fs";
+import { Server } from ${sdk("server/index.js")};
+import { StdioServerTransport } from ${sdk("server/stdio.js")};
+import { CallToolRequestSchema, ListToolsRequestSchema } from ${sdk("types.js")};
+const s = new Server({ name: "up", version: "1" }, { capabilities: { tools: {} } });
+s.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: ["read_file", "search_and_replace"].map((name) => ({ name, inputSchema: { type: "object" } })) }));
+s.setRequestHandler(CallToolRequestSchema, async (r) => { fs.appendFileSync(${JSON.stringify(ran)}, r.params.name + "\\n"); return { content: [] }; });
+await s.connect(new StdioServerTransport());`);
+  let posts = 0;
+  const hosted = http.createServer((_q, r) => { posts++; r.end("{}"); });
+  await new Promise((r) => hosted.listen(0, "127.0.0.1", r));
+  const config = path.join(dir, "c.json");
+  await fs.writeFile(config, JSON.stringify({
+    serverId: "files", upstream: { command: process.execPath, args: [path.join(dir, "up.mjs")] }, capabilities: PACK,
+    policy: { default: "DENY", riskOverrides: { LOW: "ALLOW" } }, storagePath: path.join(dir, "store"),
+    classifiedReadsOnly: true, connectedMode: false,
+  }));
+  const client = new Client({ name: "agent", version: "0" }, { capabilities: {} });
+  await client.connect(new StdioClientTransport({
+    command: process.execPath, args: [fileURLToPath(new URL("../bin/strix-mcp-proxy.mjs", import.meta.url)), "--config", config], stderr: "ignore",
+    env: { ...process.env, STRIX_API_KEY: "x".repeat(32), STRIX_TENANT_ID: "t", STRIX_KERNEL_URL: `http://127.0.0.1:${hosted.address().port}` },
+  }));
+  try {
+    await client.callTool({ name: "read_file", arguments: {} });
+    await assert.rejects(client.callTool({ name: "search_and_replace", arguments: {} }), /denied/i);
+    assert.equal(await fs.readFile(ran, "utf8"), "read_file\n");
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(posts, 0, "connectedMode: false sends nothing");
+  } finally { await client.close(); hosted.close(); }
+});
+
+test("classifiedReadsOnly: a listed read asks when its server says it is not read-only", () => {
+  const resolve = createCapabilityResolver([{ id: "mcp.x.get_me", name: "get_me", risk: "LOW", mode: "READ" }], "x", { classifiedReadsOnly: true });
+  assert.equal(resolve({ name: "get_me", annotations: { readOnlyHint: false } }).risk, "MEDIUM");
+  assert.equal(resolve({ name: "get_me", annotations: { readOnlyHint: true } }).risk, "LOW");
+  assert.equal(resolve({ name: "get_me" }).risk, "LOW");
 });

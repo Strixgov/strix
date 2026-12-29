@@ -39,6 +39,7 @@ export async function listPending(opts = {}) {
       }
       out.push({
         requestId,
+        ...(req.serverId ? { serverId: visible(req.serverId) } : {}),
         requestedAt: visible(req.requestedAt),
         capabilityId: visible(req.capability?.id ?? req.invocation?.capabilityId),
         risk: visible(req.capability?.risk),

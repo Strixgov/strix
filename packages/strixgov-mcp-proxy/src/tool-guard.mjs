@@ -221,7 +221,9 @@ export function createToolPinStore(opts = {}) {
  *
  * `classifiedReadsOnly`: LOW is kept only for a tool the capability list names
  * with mode READ. A guess from the name (`search_and_replace` starts with
- * "search") and a LOW tool that writes both become MEDIUM.
+ * "search") and a LOW tool that writes both become MEDIUM. So does a listed
+ * read whose server declares `readOnlyHint: false`: the list goes by name, and
+ * another server can use the same name for something else.
  */
 export function createCapabilityResolver(capabilities, serverId, { classifiedReadsOnly = false } = {}) {
   const byFullId = new Map();
@@ -236,7 +238,7 @@ export function createCapabilityResolver(capabilities, serverId, { classifiedRea
   return (tool) => {
     const listed = byFullId.get(`mcp.${serverId}.${tool.name}`) ?? byName.get(tool.name);
     let cap = listed ?? classifyMcpTool({ ...tool, serverId });
-    if (classifiedReadsOnly && cap.risk === "LOW" && !(listed && cap.mode === "READ")) {
+    if (classifiedReadsOnly && cap.risk === "LOW" && !(listed && cap.mode === "READ" && tool.annotations?.readOnlyHint !== false)) {
       cap = { ...cap, risk: "MEDIUM", mode: listed ? cap.mode : "EXECUTE" };
     }
     // A tool that says it is destructive is never classified below HIGH.

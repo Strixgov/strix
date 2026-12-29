@@ -165,6 +165,7 @@ export function webhookApprover(opts) {
   }
 
   const inner = fileApprover({
+    serverId: opts.serverId,
     requestDir: opts.requestDir,
     timeoutMs: opts.timeoutMs,
     pollIntervalMs: opts.pollIntervalMs,

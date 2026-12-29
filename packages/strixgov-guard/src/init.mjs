@@ -28,6 +28,7 @@ import { createHash } from "node:crypto";
 import { guardHome, guardPaths, detectClientConfig } from "./paths.mjs";
 import { auditCoverage, formatCoverage } from "./coverage.mjs";
 import { readApproverPublic } from "./approver.mjs";
+import { cannotWrapRemote, isRemote, splitRemote } from "./remote.mjs";
 
 /**
  * Server-id / command → pre-classified capability pack. Matches the
@@ -41,20 +42,32 @@ const KNOWN_PACKS = ["notion", "github", "slack", "linear", "postgres", "filesys
  * test/package-contract.test.mjs checks it against the proxy in this repo.
  * Raise it deliberately, with Guard, after testing.
  */
-export const PROXY_VERSION = "0.3.3";
+export const PROXY_VERSION = "0.3.5";
 const PROXY_PACKAGE = "@strixgov/mcp-proxy";
 
 /**
  * The first proxy with the settings Guard relies on (`classifiedReadsOnly`,
- * `connectedMode: false`). Older proxies refuse a config that names them, so
+ * `connectedMode: false`). 0.3.3 accepted both in a config file and then ignored
+ * them. Older proxies refuse a config that names them, so
  * they are written only when the pin is new enough, and
  * scripts/check-release.mjs refuses to publish a Guard pinned below this.
  */
-export const MIN_PROXY_VERSION = "0.3.3";
+export const MIN_PROXY_VERSION = "0.3.4";
 export function versionAtLeast(version, min) {
   const [a, b] = [version, min].map((v) => v.split(".").map(Number));
   for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i];
   return true;
+}
+
+/**
+ * The exact proxy version a wrapped entry pins, or null when it pins none this
+ * code can compare (no version, a tag, a range, or a locally installed binary).
+ */
+export function pinnedProxyVersion(entry) {
+  const prefix = `${PROXY_PACKAGE}@`;
+  const spec = (entry?.args ?? []).map(String).find((a) => a.startsWith(prefix));
+  const version = spec?.slice(prefix.length);
+  return /^\d+\.\d+\.\d+$/.test(version ?? "") ? version : null;
 }
 
 /** Settings every Guard proxy config carries, given the proxy that will read it. */
@@ -171,11 +184,13 @@ export function buildProxyConfig({ serverId, entry, paths, webhookUrl, approver,
   if (approver) applySignedApprovals(approval, approver);
   return {
     serverId,
-    upstream: {
+    upstream: isRemote(entry) ? splitRemote(entry).upstream : {
       command: entry.command,
       args: entry.args ?? [],
       ...(entry.env && !envStaysWithClient(entry) ? { env: entry.env } : {}),
     },
+    // Guard's own note for uninstall; the proxy ignores keys starting with "_".
+    ...(isRemote(entry) && entry.type ? { _strixGuard: { type: entry.type } } : {}),
     ...guardSettings(proxyVersion),
     // Known servers: pre-classified pack (reads ALLOW, writes
     // APPROVAL_REQUIRED per the pack's risk levels). Unknown servers:
@@ -222,10 +237,35 @@ async function chooseStem({ serverId, entry, configPath, serversDir, taken }) {
     try {
       const have = JSON.parse(text);
       const want = buildProxyConfig({ serverId, entry, paths: { approvalsDir: "", receiptsDir: "" } }).upstream;
-      if (have.serverId === serverId && JSON.stringify([have.upstream?.command, have.upstream?.args ?? [], have.upstream?.env ?? null]) === JSON.stringify([want.command, want.args, want.env ?? null])) return stem;
+      const same = (u) => JSON.stringify([u?.command ?? u?.url, u?.args ?? [], u?.env ?? u?.headers ?? null]);
+      if (have.serverId === serverId && same(have.upstream) === same(want)) return stem;
     } catch { /* not ours to overwrite */ }
   }
-  return fileStem(serverId, [path.resolve(configPath), entry.command, entry.args ?? []]);
+  return fileStem(serverId, [path.resolve(configPath), entry.command ?? entry.url, entry.args ?? []]);
+}
+
+/** Replace the client's config in one step, so a crash cannot leave half a file. Keeps its mode, and a symlink stays one. */
+export async function replaceFile(file, text) {
+  const real = await fs.realpath(file);
+  const tmp = `${real}.strix-guard-${process.pid}.tmp`;
+  try {
+    await fs.writeFile(tmp, text, { mode: (await fs.stat(real)).mode & 0o777 });
+    await fs.rename(tmp, real);
+  } catch (err) {
+    await fs.unlink(tmp).catch(() => {});
+    throw err;
+  }
+}
+
+/**
+ * `${VAR}` env values an older Guard moved into the proxy config, where nothing expands them. Only
+ * those go back to the client config; written-out values stay in this owner-only file. Null if none.
+ */
+async function strandedEnv(proxyConfigPath) {
+  try {
+    const env = Object.entries(JSON.parse(await fs.readFile(proxyConfigPath, "utf8")).upstream?.env ?? {}).filter(([, v]) => REFERENCE.test(String(v)));
+    return env.length ? Object.fromEntries(env) : null;
+  } catch { return null; }
 }
 
 /**
@@ -234,6 +274,7 @@ async function chooseStem({ serverId, entry, configPath, serversDir, taken }) {
  * @param {{
  *   config?: string,       // explicit client-config path
  *   webhook?: string,      // Slack-compatible webhook URL for notifications
+ *   remote?: boolean,      // also wrap remote (streamable HTTP) servers
  *   dryRun?: boolean,
  *   auditExtra?: string[], // sibling configs to include in the coverage audit
  *   signedApprovals?: boolean,   // accepted for compatibility; signed is the default
@@ -293,17 +334,32 @@ export async function runInit(opts = {}) {
   for (const [serverId, entry] of Object.entries(servers)) {
     if (isAlreadyWrapped(entry)) {
       // An entry an older Guard wrote launches an older pinned proxy. Re-point
-      // it at this Guard's pinned proxy; the proxy config is left as it is.
+      // it at this Guard's pinned proxy. refreshExistingConfigs updates its settings.
       const owned = guardOwnedProxyConfig(entry, paths.serversDir);
       const target = owned ? proxyLaunchEntry(owned, opts.platform) : null;
-      if (target && JSON.stringify([entry.command, entry.args]) !== JSON.stringify([target.command, target.args])) {
-        plan.push({ serverId, action: "upgrade", reason: `re-pointed to ${PROXY_PACKAGE}@${PROXY_VERSION}`, entry: { ...entry, ...target } });
+      const env = owned ? await strandedEnv(owned) : null;
+      const moved = target && JSON.stringify([entry.command, entry.args]) !== JSON.stringify([target.command, target.args]);
+      if (env || moved) {
+        plan.push({
+          serverId, action: "upgrade",
+          reason: [
+            moved && `re-pointed to ${PROXY_PACKAGE}@${PROXY_VERSION}`,
+            env && "its ${...} values go back to the client config, where they are expanded",
+          ].filter(Boolean).join("; "),
+          entry: { ...entry, ...target, ...(env ? { env: { ...env, ...(entry.env ?? {}) } } : {}) },
+          ...(env ? { repair: { file: owned, env } } : {}),
+        });
       } else {
         plan.push({ serverId, action: "skip", reason: "already wrapped" });
       }
       continue;
     }
-    if (!entry || typeof entry.command !== "string" || entry.command.length === 0) {
+    const remoteProblem = isRemote(entry) ? cannotWrapRemote(entry, opts.remote) : null;
+    if (remoteProblem) {
+      plan.push({ serverId, action: "skip", reason: remoteProblem });
+      continue;
+    }
+    if (!isRemote(entry) && (!entry || typeof entry.command !== "string" || entry.command.length === 0)) {
       plan.push({ serverId, action: "skip", reason: "no command to wrap" });
       continue;
     }
@@ -354,11 +410,25 @@ export async function runInit(opts = {}) {
     for (const p of wraps) {
       await fs.writeFile(p.proxyConfigPath, JSON.stringify(p.proxyConfig, null, 2) + "\n", { mode: 0o600 });
       // Keep the entry's other settings (cwd, timeout, disabled, ...): they are the client's.
-      const { command, args, env, ...rest } = servers[p.serverId];
+      const original = servers[p.serverId];
+      if (isRemote(original)) {
+        const { url: _u, headers: _h, type: _t, env: _e, ...rest } = original;
+        const held = splitRemote(original).env;
+        servers[p.serverId] = { ...rest, ...proxyLaunchEntry(p.proxyConfigPath, opts.platform), ...(held ? { env: held } : {}) };
+        continue;
+      }
+      const { command, args, env, ...rest } = original;
       servers[p.serverId] = { ...rest, ...proxyLaunchEntry(p.proxyConfigPath, opts.platform), ...(env && envStaysWithClient({ env, ...rest }) ? { env } : {}) };
     }
     for (const p of upgrades) servers[p.serverId] = p.entry;
-    await fs.writeFile(detected.path, JSON.stringify(clientConfig, null, 2) + "\n");
+    await replaceFile(detected.path, JSON.stringify(clientConfig, null, 2) + "\n");
+    // Only after the client config holds the values.
+    for (const { repair } of upgrades.filter((x) => x.repair)) {
+      const cfg = JSON.parse(await fs.readFile(repair.file, "utf8"));
+      for (const k of Object.keys(repair.env)) delete cfg.upstream.env[k];
+      if (Object.keys(cfg.upstream.env).length === 0) delete cfg.upstream.env;
+      await replaceFile(repair.file, JSON.stringify(cfg, null, 2) + "\n");
+    }
 
     // Local-only activation state — never transmitted.
     const state = await readState(paths.statePath);
@@ -369,10 +439,10 @@ export async function runInit(opts = {}) {
     await fs.writeFile(paths.statePath, JSON.stringify(state, null, 2) + "\n", { mode: 0o600 });
 
     if (wraps.length > 0) log(`[strix-guard] wrapped ${wraps.length} server(s) in ${detected.path}`);
-    if (upgrades.length > 0) log(`[strix-guard] re-pointed ${upgrades.length} server(s) wrapped by an older Guard to ${PROXY_PACKAGE}@${PROXY_VERSION}`);
+    if (upgrades.length > 0) log(`[strix-guard] updated ${upgrades.length} server(s) wrapped by an older Guard (proxy ${PROXY_PACKAGE}@${PROXY_VERSION})`);
     log(`[strix-guard] backup (contains your original config, secrets included; keep it private): ${backupPath}`);
   } else {
-    log(`[strix-guard] nothing to wrap in ${detected.path} (all servers already wrapped and current)`);
+    log(`[strix-guard] nothing to wrap in ${detected.path}${plan.some((p) => p.reason?.startsWith("NOT GOVERNED")) ? " (see below: some servers are not governed)" : " (all servers already wrapped and current)"}`);
   }
 
   for (const p of plan) {

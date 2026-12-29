@@ -1,6 +1,6 @@
 {
   "name": "@strixgov/capabilities-mcp-common",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Pre-classified capability registry for popular MCP servers (Slack, GitHub, Linear, Notion, Filesystem, Postgres, Email/SMTP/Gmail). Drop-in starter for @strixgov/tool-gateway.",
   "license": "MIT",
   "type": "module",

@@ -6,7 +6,8 @@
  * request and signs another. So: control and invisible characters are shown as
  * escapes, and nothing is left out.
  */
-const UNSAFE = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Zl}\p{Zp}]/gu;
+// The listed code points draw as blank space but are not in those categories.
+const UNSAFE = /[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180f\u2800\u3164\uffa0\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Zl}\p{Zp}]/gu;
 /** Above this, a per-field list follows the full text, so a long field cannot push the others out of view. */
 const LONG_ARGS = 2000;
 const FIELD_MAX = 160;

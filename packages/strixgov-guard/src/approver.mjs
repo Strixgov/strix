@@ -120,6 +120,7 @@ export function describeRequest(requestText) {
   return {
     ok: true,
     lines: [
+      ...(req?.serverId ? [`server:     ${visible(req.serverId)}`] : []),
       `capability: ${visible(req?.capability?.id)}   risk: ${visible(req?.capability?.risk)}   mode: ${visible(req?.capability?.mode)}`,
       `action:     ${visible(req?.invocation?.action)}`,
       `actor:      ${visible(req?.invocation?.actorId)}   (as the agent names itself; not verified)`,
@@ -156,14 +157,23 @@ export async function approveSigned(requestId, { io, env = process.env, now = ()
   if (!(await io.confirm(`Approve this request as "${pub.label}" [key ${pub.kid.slice(0, 8)}]? Type yes: `))) {
     throw new Error("strix-guard: not approved (nothing written)");
   }
-  const privateKey = await loadApproverPrivateKey({ passphrase: await io.secret("Approver passphrase: "), env });
+  return writeSignedApproval({ requestId, text, pub, passphrase: await io.secret("Approver passphrase: "), env, now });
+}
+
+/**
+ * Sign "yes" to the exact request text and hand it to the waiting gateway.
+ * Shared by the terminal and the page; both must have shown `text` first.
+ */
+export async function writeSignedApproval({ requestId, text, pub, passphrase, env = process.env, now = () => new Date() }) {
+  const privateKey = await loadApproverPrivateKey({ passphrase, env });
   const requestSha256 = sha256Hex(text);
   const decidedAt = now().toISOString();
   const signature = crypto.sign(null, Buffer.from(approvalPreimage({ requestId, requestSha256, approved: true, decidedAt, kid: pub.kid }), "utf8"), privateKey).toString("base64url");
   const response = { approved: true, requestSha256, decidedAt, kid: pub.kid, signature };
+  const approvalsDir = guardPaths(guardHome(env)).approvalsDir;
   // Reading and typing take time. If the call timed out or was withdrawn
   // meanwhile, say so: writing "yes" now would report an approval that never runs.
-  if ((await fs.readFile(requestPath, "utf8").catch(() => null)) === null) {
+  if ((await fs.readFile(path.join(approvalsDir, `${requestId}.request.json`), "utf8").catch(() => null)) === null) {
     throw new Error(`strix-guard: request '${requestId}' is no longer waiting (the agent gave up or it timed out). Nothing was approved.`);
   }
   const responsePath = path.join(approvalsDir, `${requestId}.response.json`);

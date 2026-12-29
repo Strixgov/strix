@@ -54,6 +54,8 @@ export interface GovernMCPServerOptions {
   tenantId?: string;
   environment?: string;
   approval?: object;
+  /** Second copy of the receipt chain's position. See @strixgov/tool-gateway. */
+  receiptWitness?: import("@strixgov/tool-gateway").ReceiptWitness;
   rateLimits?: Record<string, { windowMs: number; max: number; perActor?: boolean }>;
   identity?: TrustedIdentityOptions;
   onOutcome?: (outcome: import("@strixgov/tool-gateway").ExecutionOutcome) => void;
@@ -95,7 +97,7 @@ export interface GovernedServer {
 }
 
 export interface McpServerLike {
-  handler(name: string, args: unknown): Promise<unknown>;
+  handler(name: string, args: unknown, ctx?: { receiptId: string }): Promise<unknown>;
   listTools(): Promise<Array<{ name: string; description?: string }>>;
   serverId?: string;
 }

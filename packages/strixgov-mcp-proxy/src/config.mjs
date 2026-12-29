@@ -53,6 +53,7 @@ import { pathToFileURL } from "node:url";
 import path from "node:path";
 import os from "node:os";
 import { validateHttpUpstream } from "./http-upstream.mjs";
+import { compilePersonalData } from "./personal-data.mjs";
 import { compileArgumentRules, ARGUMENT_MODES, RESULT_MODES } from "./content-guard.mjs";
 
 /**
@@ -167,6 +168,7 @@ export const CONFIG_KEYS = Object.freeze([
   "serverId", "upstream", "upstreamCredentials", "capabilities", "policy", "approval",
   "storagePath", "keyPath", "toolPinning", "hideDeniedTools", "repinTools", "rateLimits",
   "secretScanning", "hooks", "shadowDiscovery", "argumentRules", "auditLog", "telemetry",
+  "personalData", "receiptWitnessFile", "forwardReceiptId",
   "classifiedReadsOnly", "connectedMode",
 ]);
 
@@ -233,7 +235,7 @@ function validateConfig(cfg, abs) {
       throw new Error(`loadConfig: '${abs}' 'hooks.timeoutMs' must be a positive integer`);
     }
   }
-  for (const flagName of ["hideDeniedTools", "repinTools", "classifiedReadsOnly"]) {
+  for (const flagName of ["hideDeniedTools", "repinTools", "forwardReceiptId", "classifiedReadsOnly"]) {
     if (cfg[flagName] !== undefined && typeof cfg[flagName] !== "boolean") {
       throw new Error(`loadConfig: '${abs}' '${flagName}' must be a boolean if present`);
     }
@@ -273,6 +275,12 @@ function validateConfig(cfg, abs) {
         throw new Error(`loadConfig: '${abs}' 'secretScanning.${k}' is not a known setting (expected arguments, results, stripControlCharacters)`);
       }
     }
+  }
+  if (cfg.personalData !== undefined) {
+    try { compilePersonalData(cfg.personalData); } catch (err) { throw new Error(`loadConfig: '${abs}' ${err.message}`); }
+  }
+  if (cfg.receiptWitnessFile !== undefined && (typeof cfg.receiptWitnessFile !== "string" || !cfg.receiptWitnessFile)) {
+    throw new Error(`loadConfig: '${abs}' 'receiptWitnessFile' must be a file path if present`);
   }
   if (cfg.argumentRules !== undefined) {
     try {
@@ -358,6 +366,9 @@ export function describeConfig(cfg, capabilities) {
   if (policyDefault === "ALLOW") warnings.push("policy.default is ALLOW: a tool no capability classifies is allowed. DENY is the safe default.");
   if (approval.enabled && (approval.autoApprove || approval.type === "auto")) warnings.push("approval is auto: every approval-required call is approved without a person. Use for demos only.");
   if (approval.enabled && (approval.type === undefined || approval.type === "terminal")) warnings.push("approval.type is terminal: it fails closed when the proxy is started by a client such as Claude Desktop (no TTY). Use \"file\" there.");
+  if (approval.keepEvidence === true && approval.requireSignedResponse !== true) warnings.push("approval.keepEvidence needs approval.requireSignedResponse: true: startup refuses it without.");
+  if (approval.keepEvidence === true && approval.requireSignedResponse === true) warnings.push("approval.keepEvidence stores the arguments of every approved call in signed-approvals.jsonl. Protect that file like the data it holds.");
+  if (cfg.personalData && !cfg.personalData.fields?.length) warnings.push("personalData lists no fields: only emails, phone numbers, US social security numbers and card numbers can be found. Names, addresses and dates of birth need their field names listed.");
   if (cfg.toolPinning === "off") warnings.push("toolPinning is off: a tool whose definition changes after review is not caught.");
   if ((sc.arguments ?? "block") === "off") warnings.push("secretScanning.arguments is off: credentials in tool arguments are not checked.");
   if (isHttp && upstream.allowPrivateNetwork === true) warnings.push("upstream.allowPrivateNetwork admits private-range addresses: only set it for a server you run on your own network.");
@@ -380,6 +391,8 @@ export function describeConfig(cfg, capabilities) {
     hideDeniedTools: cfg.hideDeniedTools === true,
     auditLog: cfg.auditLog === undefined || cfg.auditLog === false ? "off" : typeof cfg.auditLog === "string" ? "file" : "storagePath",
     secretScanning: { arguments: sc.arguments ?? "block", results: sc.results ?? "warn" },
+    personalData: cfg.personalData ? cfg.personalData.mode ?? "redact" : "off",
+    receiptWitness: cfg.receiptWitnessFile ? "file" : "off",
     argumentRuleTools: Object.keys(cfg.argumentRules ?? {}),
     rateLimitedTools: Object.keys(cfg.rateLimits ?? {}),
     warnings,

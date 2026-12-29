@@ -37,7 +37,8 @@ import os from "node:os";
 import { governMCPServer } from "@strixgov/mcp-adapter";
 import { createCallHooks, withheldResult, HOOK_DENIED, HOOK_FAILED } from "./call-hooks.mjs";
 import { createContentGuard, sanitizeToolDefinition, SECRET_IN_ARGUMENTS } from "./content-guard.mjs";
-import { loadOrCreateSigningKey, fileApprover } from "@strixgov/tool-gateway";
+import { loadOrCreateSigningKey, fileApprover, fileReceiptWitness } from "@strixgov/tool-gateway";
+import { createPersonalDataFilter } from "./personal-data.mjs";
 import { webhookApprover } from "./webhook-approver.mjs";
 import { createCancellation } from "./cancellation.mjs";
 import { createTelemetry } from "./telemetry.mjs";
@@ -300,6 +301,7 @@ async function startProxyInner(opts, track) {
   // ─── 2. Build the iface mcp-adapter expects ───────────────────────────────
   const upstreamIface = buildUpstreamIface(upstreamClient, serverId, {
     secrets: [...upstreamSecrets, ...knownSecrets],
+    forwardReceiptId: opts.forwardReceiptId === true,
     timeoutMs: upstreamTimeoutMs,
     onAudit: (event) => audit(opts, event),
   });
@@ -411,6 +413,7 @@ async function startProxyInner(opts, track) {
       : opts.policy ?? { default: "DENY" },
     approval: resolvedApproval,
     storagePath: resolvedStoragePath,
+    receiptWitness: opts.receiptWitness ?? resolveReceiptWitness(opts.receiptWitnessFile, resolvedStoragePath),
     signingKey: resolvedSigningKey,
     // `false` in a config file means off, even with STRIX_API_KEY in the environment.
     connectedMode: opts.connectedMode === false ? null : opts.connectedMode,
@@ -421,7 +424,9 @@ async function startProxyInner(opts, track) {
   let toolPins;
   let contentGuard;
   let callHooks;
+  let personalData;
   try {
+    personalData = createPersonalDataFilter(opts.personalData);
     callHooks = createCallHooks(opts.hooks);
     toolPins = createToolPinStore({
       mode: opts.toolPinning ?? "block",
@@ -447,6 +452,14 @@ async function startProxyInner(opts, track) {
     const cap = resolveCap(tool);
     governed.gateway.registerCapability(cap);
     return governed.gateway.evaluate({ capabilityId: cap.id }).decision === "DENY";
+  };
+
+  // Credentials first, then personal data. Both see every result, and whatever a hook returns.
+  const checkResult = (name, result) => {
+    const checked = contentGuard.checkResult(name, result);
+    if (checked.withheld || !personalData) return checked;
+    const hidden = personalData.checkResult(name, checked.result);
+    return { result: hidden.result, withheld: hidden.withheld, report: [...checked.report, ...hidden.report] };
   };
 
   // Refuse a call before it reaches the upstream, with a signed DENY. `args` must
@@ -664,7 +677,7 @@ async function startProxyInner(opts, track) {
       const raw = await governed.callTool(name, callArgs, ctx);
       // The signed outcome was recorded over the upstream's answer as received; only what
       // the client sees is rewritten (redact), or withheld (block / split credential).
-      const checked = contentGuard.checkResult(name, raw);
+      const checked = checkResult(name, raw);
       for (const event of checked.report) audit(opts, event);
       let result = checked.result;
       const withheld = checked.withheld;
@@ -685,7 +698,7 @@ async function startProxyInner(opts, track) {
           audit(opts, { kind: "call.result_modified", detail: { name } });
           // Hook output is new content: it gets the same credential and
           // control-character treatment as an upstream result.
-          const again = contentGuard.checkResult(name, verdict.result);
+          const again = checkResult(name, verdict.result);
           for (const event of again.report) audit(opts, { ...event, detail: { ...event.detail, stage: "afterCall" } });
           result = again.result;
         }
@@ -699,6 +712,14 @@ async function startProxyInner(opts, track) {
       }
       // An error message can echo a credential the upstream was given or holds.
       const scrubbed = contentGuard.scrubError(err?.message);
+      if (personalData && typeof scrubbed.message === "string") {
+        // Upstream errors often quote the value they refused.
+        const hidden = personalData.checkText(scrubbed.message);
+        scrubbed.message = hidden.logText;
+        if (hidden.text !== err?.message && personalData.mode === "redact") {
+          try { err.message = hidden.text; } catch { /* read-only message: leave as is */ }
+        }
+      }
       audit(opts, { kind: "call.denied", detail: { name, code: err?.code, message: scrubbed.message } });
       if (scrubbed.changed && contentGuard.resultsMode !== "off" && contentGuard.resultsMode !== "warn") {
         try { err.message = scrubbed.message; } catch { /* read-only message: leave as is */ }
@@ -746,6 +767,9 @@ async function startProxyInner(opts, track) {
 
 // ─── internal ─────────────────────────────────────────────────────────
 
+/** `_meta` key that carries the receipt id to the upstream (`forwardReceiptId`). */
+export const RECEIPT_ID_META = "com.strixgov/receipt-id";
+
 /** JSON-RPC error code the MCP SDK uses when its own request timer fires. */
 const MCP_REQUEST_TIMEOUT = -32001;
 
@@ -758,7 +782,7 @@ const MCP_REQUEST_TIMEOUT = -32001;
  * (header for HTTP upstream, _meta for stdio first-party MCP) per
  * docs/architecture/mcp-mode-3-enforcement-v1.md §6.
  */
-function buildUpstreamIface(client, serverId, { secrets = [], timeoutMs = null, onAudit } = {}) {
+function buildUpstreamIface(client, serverId, { secrets = [], timeoutMs = null, onAudit, forwardReceiptId = false } = {}) {
   return {
     serverId,
     listTools: async () => {
@@ -766,14 +790,16 @@ function buildUpstreamIface(client, serverId, { secrets = [], timeoutMs = null, 
       // Annotations matter to classification: a tool that says it is destructive is never LOW.
       return out.tools.map((t) => ({ name: t.name, description: t.description, annotations: t.annotations }));
     },
-    handler: async (name, args) => {
+    handler: async (name, args, ctx) => {
       try {
         // For an HTTP upstream the deadline is enforced twice: by the guarded
         // fetch (no response headers in time) and by the SDK request timer
         // (headers arrived, e.g. an SSE stream, but no result in time).
         // Either way the request was sent, so the outcome is unknown.
         const requestOptions = timeoutMs ? { timeout: timeoutMs } : undefined;
-        return await client.callTool({ name, arguments: args ?? {} }, undefined, requestOptions);
+        const params = { name, arguments: args ?? {} };
+        if (forwardReceiptId) params._meta = { [RECEIPT_ID_META]: ctx.receiptId };
+        return await client.callTool(params, undefined, requestOptions);
       } catch (err) {
         // Never let a resolved credential ride an error message back to the
         // client or into the gateway's error event.
@@ -833,6 +859,29 @@ function audit(opts, event) {
   }
 }
 
+/** `receiptWitnessFile` as a gateway witness. Refuses, at startup, a file that could not do its job. */
+function resolveReceiptWitness(file, storagePath) {
+  if (file === undefined || file === null) return undefined;
+  if (typeof file !== "string" || !file) throw new TypeError("startProxy: receiptWitnessFile must be a file path");
+  const full = /^~[\\/]/.test(file) ? path.join(os.homedir(), file.slice(2)) : file;
+  if (!path.isAbsolute(full)) throw new TypeError("startProxy: receiptWitnessFile must be an absolute path, or start with ~/");
+  let dir;
+  try {
+    dir = fs.realpathSync(path.dirname(full));
+    fs.accessSync(dir, fs.constants.W_OK);
+  } catch {
+    throw new Error(`startProxy: the folder for receiptWitnessFile does not exist or is not writable: ${path.dirname(full)}`);
+  }
+  if (storagePath) {
+    const store = fs.existsSync(storagePath) ? fs.realpathSync(storagePath) : path.resolve(storagePath);
+    const rel = path.relative(store, dir);
+    if (rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel)) {
+      throw new Error("startProxy: receiptWitnessFile is inside storagePath. Whoever can remove a receipt there could remove its second copy too. Put it on another disk, host or account.");
+    }
+  }
+  return fileReceiptWitness(full);
+}
+
 /**
  * Translate the JSON-friendly `approval` config to the function-shaped
  * approval object the gateway expects.
@@ -872,6 +921,10 @@ function resolveApproval(approval, opts) {
   // Programmatic callers always win — JSON-config strings are a
   // convenience for operators, not the source of truth.
   if (typeof approval.prompt === "function") return approval;
+  if (approval.keepEvidence === true && approval.requireSignedResponse !== true) {
+    // Without a signature there is nothing to keep, and every approval would be denied.
+    throw new Error("startProxy: approval.keepEvidence needs approval.requireSignedResponse: true");
+  }
   if (approval.enabled === false) return approval;
   if (approval.autoApprove === true) return approval;
 
@@ -890,6 +943,7 @@ function resolveApproval(approval, opts) {
     return {
       ...approval,
       prompt: fileApprover({
+        serverId: opts.serverId,
         requestDir,
         timeoutMs: approval.timeoutMs,
         pollIntervalMs: approval.pollIntervalMs,

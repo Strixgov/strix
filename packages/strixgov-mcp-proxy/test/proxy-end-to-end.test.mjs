@@ -749,6 +749,7 @@ test("signed approvals: a correctly signed approval lets the write reach the ups
   try {
     const call = ctx.consumer.callTool({ name: "write_thing", arguments: { id: "x" } });
     const { requestId, text } = await f.waitRequest();
+    assert.equal(JSON.parse(text).serverId, "demo", "the approver sees, and signs, which server this is for");
     await f.write(requestId, f.sign(requestId, text));
     const result = await call;
     assert.equal(result.content[0].text, "executed write_thing");
@@ -784,4 +785,28 @@ test("signed approvals: requiring signatures with no approver keys refuses to st
   } finally {
     await fs.rm(requestDir, { recursive: true, force: true });
   }
+});
+
+test("keepEvidence: the signed approval is kept beside the receipts through the whole proxy", async () => {
+  const f = await signedApprovalFixture();
+  const storagePath = await tempDir("keep-evidence");
+  const ctx = await startProxyWithApproval({ ...f.approval, keepEvidence: true }, { storagePath });
+  try {
+    const call = ctx.consumer.callTool({ name: "write_thing", arguments: { id: "x" } });
+    const { requestId, text } = await f.waitRequest();
+    await f.write(requestId, f.sign(requestId, text));
+    await call;
+    const lines = async (n) => (await fs.readFile(path.join(storagePath, n), "utf8")).trim().split("\n").map((l) => JSON.parse(l));
+    const [record] = await lines("signed-approvals.jsonl");
+    assert.equal(record.request, text);
+    assert.equal(record.receiptId, (await lines("receipts.jsonl")).at(-1).receiptId);
+  } finally {
+    await ctx.cleanup();
+    await fs.rm(f.requestDir, { recursive: true, force: true });
+    await fs.rm(storagePath, { recursive: true, force: true });
+  }
+});
+
+test("keepEvidence without signed approvals refuses to start", async () => {
+  await assert.rejects(() => startProxyWithApproval({ enabled: true, type: "file", keepEvidence: true }), /requireSignedResponse/);
 });

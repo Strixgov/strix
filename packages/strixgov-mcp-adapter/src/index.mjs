@@ -132,6 +132,7 @@ export function governMCPServer(tools, opts = {}) {
     signingKey: opts.keyRing ? undefined : initialSigningKey,
     keyRing: opts.keyRing,
     storage,
+    receiptWitness: opts.receiptWitness,
     // The gateway reads rate limits from `policy.rateLimits` only. Through
     // 0.1.5 this passed them as a top-level `rateLimits` option, which the
     // gateway never read, so configured limits were silently not applied.
@@ -149,6 +150,13 @@ export function governMCPServer(tools, opts = {}) {
       opts.environment ??
       process.env.STRIX_ENVIRONMENT,
   });
+  // An older gateway (the peer range allows one) ignores settings it does not know.
+  if (opts.receiptWitness && gateway.receiptWitness !== opts.receiptWitness) {
+    throw new Error("governMCPServer: receiptWitness needs @strixgov/tool-gateway 0.5.5 or newer");
+  }
+  if (opts.approval?.keepEvidence === true && gateway.approval?.keepEvidence !== true) {
+    throw new Error("governMCPServer: approval.keepEvidence needs @strixgov/tool-gateway 0.5.5 or newer");
+  }
 
   const serverIface = _buildServerIface(tools, serverId);
 

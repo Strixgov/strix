@@ -21,7 +21,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { guardHome, guardPaths, detectClientConfig } from "./paths.mjs";
-import { isAlreadyWrapped, guardOwnedProxyConfig } from "./init.mjs";
+import { isAlreadyWrapped, guardOwnedProxyConfig, replaceFile } from "./init.mjs";
+import { restoreRemote } from "./remote.mjs";
 
 /**
  * @param {{ config?: string, dryRun?: boolean, cwd?: string, env?: NodeJS.ProcessEnv, log?: (l: string) => void }} opts
@@ -52,11 +53,17 @@ export async function runUninstall(opts = {}) {
       plan.push({ serverId, action: "skip", reason: "launches the proxy with a config outside this Guard home; not Guard's to restore" });
       continue;
     }
-    let up = null;
+    let cfg = null;
     try {
-      up = JSON.parse(await fs.readFile(cfgPath, "utf8"))?.upstream ?? null;
+      cfg = JSON.parse(await fs.readFile(cfgPath, "utf8"));
     } catch {
       /* reported below */
+    }
+    const up = cfg?.upstream;
+    if (typeof up?.url === "string" && up.url) {
+      const { restored, reason } = restoreRemote(entry, cfg);
+      plan.push(restored ? { serverId, action: "restore", restored } : { serverId, action: "skip", reason: `${reason}; restore this entry from a backup in ${paths.backupsDir}` });
+      continue;
     }
     if (!up || typeof up.command !== "string" || up.command.length === 0) {
       plan.push({ serverId, action: "skip", reason: `proxy config ${cfgPath} is missing or names no upstream; restore this entry from a backup in ${paths.backupsDir}` });
@@ -64,7 +71,7 @@ export async function runUninstall(opts = {}) {
     }
     // Everything else on the entry is the client's own and stays, including an env the client supplies itself.
     const { command: _c, args: _a, ...rest } = entry;
-    const restored = { ...rest, command: up.command, args: Array.isArray(up.args) ? up.args : [], ...(up.env ? { env: up.env } : {}) };
+    const restored = { ...rest, command: up.command, args: Array.isArray(up.args) ? up.args : [], ...(up.env ? { env: { ...up.env, ...(entry.env ?? {}) } } : {}) };
     plan.push({ serverId, action: "restore", restored });
   }
 
@@ -75,7 +82,7 @@ export async function runUninstall(opts = {}) {
     const backupPath = path.join(paths.backupsDir, `${path.basename(detected.path)}.${tag}.bak-strix-guard-uninstall-${Date.now()}`);
     await fs.writeFile(backupPath, raw, { mode: 0o600 });
     for (const p of restores) servers[p.serverId] = p.restored;
-    await fs.writeFile(detected.path, JSON.stringify(clientConfig, null, 2) + "\n");
+    await replaceFile(detected.path, JSON.stringify(clientConfig, null, 2) + "\n");
     log(`[strix-guard] backup of the wrapped config: ${backupPath}`);
   }
 

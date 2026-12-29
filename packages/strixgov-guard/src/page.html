@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Approvals</title>
+<style nonce="__NONCE__">
+  :root { color-scheme: light dark; --bg:#f5f6f8; --card:#fff; --text:#15181d; --soft:#59616e; --line:#d9dde3; --blue:#1862cf; --red:#b3261e; --green:#1a7037; --field:#f5f6f8; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0f1216; --card:#191d23; --text:#eceff3; --soft:#a1aab7; --line:#323943; --blue:#6aa8ff; --red:#ff8b82; --green:#6fd08c; --field:#0f1216; } }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 640px; margin: 0 auto; padding: 32px 16px 64px; }
+  header { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:4px 16px; margin-bottom:24px; }
+  h1 { font-size:20px; margin:0; } h2 { font-size:24px; line-height:1.25; margin:0; overflow-wrap:anywhere; }
+  h2.small { font-size:16px; margin:32px 0 8px; }
+  .spoken { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  .soft { color:var(--soft); font-size:14px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:20px; margin-bottom:16px; }
+  .meta { display:flex; flex-wrap:wrap; gap:2px 14px; margin:6px 0 16px; }
+  .risk { font-weight:600; color:var(--text); }
+  dl { margin:0 0 16px; border-top:1px solid var(--line); }
+  .row { display:grid; grid-template-columns:minmax(96px, 30%) 1fr; gap:12px; padding:9px 0; border-bottom:1px solid var(--line); }
+  dt { color:var(--soft); overflow-wrap:anywhere; } dd { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; }
+  mark { background:none; color:var(--red); font-weight:600; }
+  .actions { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  button { min-height:48px; padding:0 16px; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--text); font:inherit; font-weight:600; cursor:pointer; }
+  button.go { background:var(--blue); border-color:var(--blue); color:var(--card); }
+  button:disabled { opacity:.55; cursor:default; }
+  :focus-visible { outline:3px solid var(--blue); outline-offset:2px; }
+  label { display:block; font-weight:600; margin-bottom:6px; }
+  input { width:100%; min-height:48px; padding:0 12px; margin-bottom:12px; border:1px solid var(--soft); border-radius:8px; background:var(--field); color:var(--text); font:inherit; }
+  .problem { color:var(--red); font-weight:600; margin:0 0 12px; }
+  details { margin-top:16px; } summary { cursor:pointer; color:var(--soft); font-size:14px; }
+  pre { white-space:pre-wrap; overflow-wrap:anywhere; font-size:13px; max-height:360px; overflow:auto; }
+  .empty { text-align:center; padding:56px 20px; } .empty p { margin:4px 0; }
+  .done { padding:0; list-style:none; } .done li { padding:8px 0; border-top:1px solid var(--line); display:flex; justify-content:space-between; gap:16px; } .done span:first-child { overflow-wrap:anywhere; }
+  .yes { color:var(--green); font-weight:600; } .no { color:var(--red); font-weight:600; }
+</style>
+</head>
+<body>
+<main>
+  <header><h1>Approvals</h1><span class="soft" id="who"></span></header>
+  <p class="card problem" id="offline" role="alert" hidden></p>
+  <div id="cards"></div>
+  <div class="card empty" id="empty" hidden><p><strong>Nothing is waiting for you</strong></p><p class="soft">Calls that need your answer appear here on their own. Keep this page open.</p></div>
+  <section id="history" hidden><h2 class="small">Answered on this page</h2><ul class="done" id="done"></ul></section>
+  <p id="live" role="status" class="spoken"></p>
+</main>
+<template id="card">
+  <article class="card">
+    <h2></h2>
+    <div class="meta soft"><span class="risk"></span><span class="from"></span><span class="left"></span></div>
+    <dl></dl>
+    <p class="problem" role="alert" hidden></p>
+    <div class="actions"><button type="button" class="deny">Deny</button><button type="button" class="approve">Approve…</button></div>
+    <form hidden>
+      <label>Your passphrase</label>
+      <input type="password" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore required>
+      <div class="actions"><button type="button" class="back">Back</button><button class="go">Approve this call</button></div>
+    </form>
+    <details><summary>Exactly what you sign</summary><pre></pre></details>
+  </article>
+</template>
+<script nonce="__NONCE__">
+"use strict";
+const $ = (s, el = document) => el.querySelector(s);
+// The code leaves the address bar at once and lasts as long as this tab.
+let code = location.hash.slice(1);
+if (code) { sessionStorage.setItem("code", code); history.replaceState(null, "", "/"); }
+code ||= sessionStorage.getItem("code") || "";
+
+const cards = new Map();
+let clockOffset = 0;
+
+// Characters that are invisible or reorder text could make a call read as something else. Show them.
+const TRICKY = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u2028-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0\ufff0-\ufffb]|[\u{e0000}-\u{e0fff}]/gu;
+function put(el, text) {
+  let at = 0;
+  for (const m of text.matchAll(TRICKY)) {
+    el.append(text.slice(at, m.index));
+    const mark = document.createElement("mark");
+    mark.textContent = `[hidden character ${m[0].codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}]`;
+    el.append(mark);
+    at = m.index + m[0].length;
+  }
+  el.append(text.slice(at));
+}
+const words = (name) => {
+  const s = name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_\-.\s]+/g, " ").trim();
+  return s ? s[0].toUpperCase() + s.slice(1) : name;
+};
+const shown = (v) => (typeof v === "string" ? (v === "" ? "(empty)" : v) : JSON.stringify(v, null, 2));
+
+async function api(path, body) {
+  const res = await fetch(path, { method: body ? "POST" : "GET", cache: "no-store", headers: { "x-strix-page-code": code, ...(body && { "content-type": "application/json" }) }, body: body && JSON.stringify(body) });
+  const data = await res.json();
+  if (!res.ok) throw Object.assign(new Error(data.error), { answered: true });
+  return data;
+}
+
+function build(item) {
+  const el = $("#card").content.cloneNode(true).firstElementChild;
+  const say = (text) => { const p = $(".problem", el); p.textContent = text; p.hidden = !text; };
+  let title = "A call that cannot be shown", summary = title;
+  if (item.tooLarge) {
+    $(".approve", el).disabled = true;
+    $("details", el).hidden = true;
+    say("This call cannot be shown properly, so it cannot be approved here.");
+  } else {
+    const request = JSON.parse(item.text);
+    const invocation = request.invocation ?? {}, capability = request.capability ?? {};
+    const tool = String(invocation.action ?? "").split(":").pop() || capability.id || "Unnamed call";
+    title = words(tool);
+    $(".risk", el).textContent = capability.risk ? `${words(String(capability.risk).toLowerCase())} risk` : "Risk not stated";
+    const server = request.serverId ?? /^mcp\.(.+)\.[^.]+$/.exec(capability.id ?? "")?.[1];
+    put($(".from", el), [server && `on ${server}`, invocation.actorId && `asked by ${invocation.actorId}`].filter(Boolean).join(", "));
+    const args = invocation.args;
+    const rows = args && typeof args === "object" && !Array.isArray(args) ? Object.entries(args) : args == null ? [] : [["value", args]];
+    const simple = rows.map(([, v]) => v).filter((v) => ["string", "number", "boolean"].includes(typeof v) && String(v).length <= 60);
+    summary = [title, simple.slice(0, 3).join(", ")].filter(Boolean).join(": ");
+    for (const [key, value] of rows.length ? rows : [["Details", "None sent"]]) {
+      const row = document.createElement("div"); row.className = "row";
+      const dt = document.createElement("dt"), dd = document.createElement("dd");
+      put(dt, key); put(dd, shown(value)); row.append(dt, dd); $("dl", el).append(row);
+    }
+    put($("pre", el), item.text);
+  }
+  put($("h2", el), title);
+  const form = $("form", el), input = $("input", el), first = $(".actions", el);
+  input.id = `p-${item.requestId}`; $("label", el).htmlFor = input.id;
+  const ask = (on) => { form.hidden = !on; first.hidden = on; input.value = ""; say(""); (on ? input : $(".approve", el)).focus(); };
+  $(".approve", el).onclick = () => ask(true);
+  $(".back", el).onclick = () => ask(false);
+  const card = { el, item, busy: false };
+  async function send(approved) {
+    if (card.busy) return;
+    card.busy = true; say("");
+    const buttons = [...el.querySelectorAll("button")].filter((b) => !b.disabled);
+    buttons.forEach((b) => { b.disabled = true; });
+    const passphrase = input.value; input.value = "";
+    try {
+      await api("/decide", { requestId: item.requestId, sha256: item.sha256, approved, ...(approved && { passphrase }) });
+      drop(card, approved ? "Approved" : "Denied", summary);
+    } catch (err) {
+      say(err.answered ? err.message : "Could not reach strix-guard. Your answer may not have been sent. Check the terminal.");
+      buttons.forEach((b) => { b.disabled = false; });
+      if (approved) input.focus();
+    }
+    card.busy = false;
+  }
+  $(".deny", el).onclick = () => send(false);
+  form.onsubmit = (e) => { e.preventDefault(); send(true); };
+  return Object.assign(card, { title: summary });
+}
+
+function drop(card, outcome, title) {
+  card.el.remove(); cards.delete(card.item.requestId + card.item.sha256);
+  const li = document.createElement("li"), a = document.createElement("span"), b = document.createElement("span");
+  put(a, title); b.textContent = outcome; b.className = outcome === "Approved" ? "yes" : "no";
+  li.append(a, b); $("#done").prepend(li); $("#history").hidden = false;
+  $("#live").textContent = `${outcome}: ${title}`;
+  gone.add(card.item.requestId);
+}
+const gone = new Set();
+
+function tick() {
+  for (const { el, item } of cards.values()) {
+    const s = Math.max(0, Math.round((item.deadline - Date.now() - clockOffset) / 1000));
+    $(".left", el).textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")} left, then refused`;
+  }
+}
+
+async function poll() {
+  try {
+    const { approver, waiting, now } = await api("/waiting");
+    clockOffset = now - Date.now();
+    $("#offline").hidden = true;
+    $("#who").textContent = `${approver.label} · key ${approver.kid.slice(0, 8)}`;
+    const keys = new Set(waiting.map((w) => w.requestId + w.sha256));
+    for (const [key, card] of cards) if (!keys.has(key) && !card.busy) {
+      drop(card, "No longer waiting", card.title);
+    }
+    for (const item of waiting) {
+      const key = item.requestId + item.sha256;
+      if (cards.has(key) || gone.has(item.requestId)) continue;
+      let card;
+      try { card = build(item); } catch { card = build({ ...item, text: undefined, tooLarge: true }); } // one odd request must not hide the others
+      cards.set(key, card); $("#cards").append(card.el);
+      $("#live").textContent = `New call waiting: ${card.title}`;
+    }
+    $("#empty").hidden = cards.size > 0;
+    document.title = cards.size ? `(${cards.size}) Approvals` : "Approvals";
+  } catch (err) {
+    $("#offline").textContent = err.answered ? err.message : "Not connected. Check that strix-guard page is still running.";
+    $("#offline").hidden = false;
+    $("#empty").hidden = true;
+  }
+  tick();
+  setTimeout(poll, 1000);
+}
+poll();
+</script>
+</body>
+</html>

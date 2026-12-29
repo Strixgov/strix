@@ -34,11 +34,19 @@ shown, within ten minutes. An agent that can write files as your user cannot
 forge that approval by writing a response file; the proxy records the refusal
 as `APPROVAL_UNSIGNED`.
 
+The browser page (`strix-guard page`) follows the same rule: reaching the page is not enough to approve, because
+each approval needs the passphrase, and the key is dropped after each signature. It listens on 127.0.0.1 only,
+refuses other host names, and needs the random code in the printed link to show or answer anything. The passphrase
+goes from the browser to Guard over the computer's own loopback connection, unencrypted.
+
 Everything shown for approval is text the agent wrote. Control and invisible
 characters are printed as escapes, and no argument is left out. The actor name
 is the agent's own claim.
 
 It does **not** protect against:
+
+- a fake page or prompt that asks for your passphrase, or a program that records what you type;
+- an agent that controls a browser where you saved the passphrase;
 
 - a process that can edit `~/.strix-guard/servers/*.json` (and restart the proxy),
   which can replace the trusted public key or turn signing off;

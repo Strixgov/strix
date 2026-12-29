@@ -156,11 +156,33 @@ test("init --webhook on servers already wrapped turns notifications on", async (
 
 test("the settings that need a newer proxy are written only for one, and a release below it is refused", () => {
   const make = (proxyVersion) => buildProxyConfig({ serverId: "s", entry: { command: "node" }, paths: { approvalsDir: "a", receiptsDir: "r" }, proxyVersion });
-  assert.deepEqual([make("0.3.3").classifiedReadsOnly, make("0.3.3").connectedMode], [true, false]);
+  assert.deepEqual([make("0.3.4").classifiedReadsOnly, make("0.3.4").connectedMode], [true, false]);
   assert.equal("classifiedReadsOnly" in make("0.3.2"), false, "0.3.2 refuses unknown keys and would not start");
+  assert.equal(MIN_PROXY_VERSION, "0.3.4", "0.3.3 accepts these settings in a file and ignores them");
   assert.deepEqual([versionAtLeast("0.3.10", "0.3.3"), versionAtLeast("0.3.2", "0.3.3"), versionAtLeast("1.0.0", "0.9.9")], [true, false, true]);
   const script = fileURLToPath(new URL("../scripts/check-release.mjs", import.meta.url));
   const run = (v) => spawnSync(process.execPath, [script, v], { encoding: "utf8" });
-  assert.equal(run("0.3.2").status, 1);
+  for (const old of ["0.3.2", "0.3.3"]) assert.equal(run(old).status, 1);
   assert.equal(run(MIN_PROXY_VERSION).status, 0);
+});
+
+test("blank-looking characters are shown, and the server is named", () => {
+  const { lines } = describeRequest(JSON.stringify({ serverId: "bill\u2800ing", capability: { id: "c" }, invocation: { args: { a: "x\u3164y" } } }));
+  const text = lines.join("\n");
+  assert.match(text, /server: +bill\\u\{2800\}ing/);
+  assert.match(text, /x\\u\{3164\}y/);
+});
+
+test("coverage: a wrapped server that runs writes without asking is reported", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "guard-unasked-"));
+  const cfg = path.join(dir, "p.json"), client = path.join(dir, "c.json");
+  await fs.writeFile(client, JSON.stringify({ mcpServers: { s: { command: "npx", args: ["-y", "@strixgov/mcp-proxy@9.9.9", "--config", cfg] } } }));
+  const audit = async (extra) => {
+    await fs.writeFile(cfg, JSON.stringify({ upstream: { command: "node" }, classifiedReadsOnly: true, policy: { default: "APPROVAL_REQUIRED", riskOverrides: { LOW: "ALLOW" } }, ...extra }));
+    return (await auditCoverage({ configs: [{ path: client, kind: "t" }] })).findings.map((f) => f.code);
+  };
+  assert.deepEqual(await audit({}), []);
+  for (const bad of [{ policy: { default: "ALLOW" } }, { policy: { riskOverrides: { HIGH: "ALLOW" } } }, { approval: { type: "auto" } }]) {
+    assert.deepEqual(await audit(bad), ["RUNS_WITHOUT_APPROVAL"], JSON.stringify(bad));
+  }
 });

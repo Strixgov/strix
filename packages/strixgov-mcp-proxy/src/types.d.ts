@@ -77,6 +77,11 @@ export interface ProxyOptions {
     webhookUrl?: string;
     timeoutMs?: number;
     pollIntervalMs?: number;
+    /** An approving response must be signed by one of approverKeys. */
+    requireSignedResponse?: boolean;
+    approverKeys?: Array<{ publicKey: string; label?: string; kid?: string }>;
+    /** Keep each signed approval in <storagePath>/signed-approvals.jsonl. Stores the call's arguments. */
+    keepEvidence?: boolean;
   };
   storagePath?: string;
   keyPath?: string;
@@ -88,6 +93,12 @@ export interface ProxyOptions {
   rateLimits?: Record<string, { windowMs: number; max: number; perActor?: boolean }>;
   secretScanning?: false | SecretScanningOptions;
   argumentRules?: Record<string, ArgumentRule[]>;
+  /** Hide personal data in results. `fields` are names in JSON results; `formats` default to all. */
+  personalData?: false | { mode?: "redact" | "warn"; fields?: string[]; formats?: Array<"email" | "us_ssn" | "payment_card" | "phone"> };
+  /** Second copy of each receipt's id and chain hash. Must be outside storagePath. */
+  receiptWitnessFile?: string;
+  /** Send the receipt id to the upstream in `_meta["com.strixgov/receipt-id"]`. */
+  forwardReceiptId?: boolean;
   /** Append every audit event as one JSON line: true = <storagePath>/audit.jsonl, or a file path. */
   auditLog?: boolean | string;
   signingKey?: object;

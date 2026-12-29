@@ -5,6 +5,19 @@ All notable changes to `@strixgov/capabilities-mcp-common` are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.3] - 2026-12-25
+
+Publish before `@strixgov/mcp-proxy` 0.3.5, which pins it. Guard passes only the reads a pack names. With 0.1.2, which
+proxy 0.3.4 pins, every `read_text_file` on the official filesystem server waits for approval.
+
+### Added
+- Filesystem: `read_text_file`, `read_media_file`, `list_directory_with_sizes`.
+- GitHub: 43 reads that github/github-mcp-server marks read-only, and six from the older reference server.
+  Secret-scanning alerts are left out, so they ask: their results can contain a live secret.
+- Slack: five reads from the older reference server.
+
+No existing classification changed.
+
 ## [0.1.2]
 
 ### Fixed

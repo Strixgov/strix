@@ -103,4 +103,41 @@ export const slackCapabilities = Object.freeze([
     mode: "READ",
     description: "Search users by name or email.",
   },
+
+  // ── Reads of the older @modelcontextprotocol/server-slack (2025.4.25) ──
+  {
+    id: "mcp.slack.list_channels",
+    name: "slack_list_channels",
+    risk: "LOW",
+    mode: "READ",
+    description: "List channels.",
+  },
+  {
+    id: "mcp.slack.get_channel_history",
+    name: "slack_get_channel_history",
+    risk: "LOW",
+    mode: "READ",
+    description: "Get channel history.",
+  },
+  {
+    id: "mcp.slack.get_thread_replies",
+    name: "slack_get_thread_replies",
+    risk: "LOW",
+    mode: "READ",
+    description: "Get thread replies.",
+  },
+  {
+    id: "mcp.slack.get_users",
+    name: "slack_get_users",
+    risk: "LOW",
+    mode: "READ",
+    description: "Get users.",
+  },
+  {
+    id: "mcp.slack.get_user_profile",
+    name: "slack_get_user_profile",
+    risk: "LOW",
+    mode: "READ",
+    description: "Get user profile.",
+  },
 ]);

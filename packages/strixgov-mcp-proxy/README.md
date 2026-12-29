@@ -102,7 +102,7 @@ spawns this proxy in place of the upstream server.
 
 ## Tool-definition pinning (since 0.3.0)
 
-In the 0.3.0 source (not yet on npm), on by default. The first time the proxy sees a tool it hashes the tool's
+On by default. The first time the proxy sees a tool it hashes the tool's
 name, description, input schema and annotations. Before every call it re-reads the upstream's
 definitions. If a tool's definition changed since it was pinned:
 
@@ -129,7 +129,7 @@ Related options: `hideDeniedTools: true` leaves tools that policy always denies 
 
 ## Credential scanning (since 0.3.0)
 
-In the 0.3.0 source, on for arguments by default. A policy engine that decides on a tool's name and risk class
+On for arguments by default. A policy engine that decides on a tool's name and risk class
 cannot see what a call carries. The proxy therefore also checks the call's content:
 
 - **Arguments (outbound), `secretScanning.arguments`:** `block` (default) refuses a call whose arguments contain
@@ -162,16 +162,53 @@ cannot see what a call carries. The proxy therefore also checks the call's conte
 ```
 
 What it does not do: it is not data-loss prevention. It does not find a password in prose, a card number,
-personal data, or a secret in a format not listed above, and a clean scan means "no listed format found", not
+personal data (see [Hide personal data](#hide-personal-data-in-results-not-yet-on-npm)), or a secret in a format not listed above, and a clean scan means "no listed format found", not
 "no secret present". A credential that is encoded (base64, hex, URL-encoding), split across fields or interleaved
 with zero-width characters is not matched, so `block` does not stop an agent that deliberately disguises one. In
 `redact` mode, anything past 10,000 nodes or 32 levels of nesting is replaced with `[UNSCANNED:limit]` and a string
 over 1,000,000 characters with `[UNSCANNED:string-too-large]`, so unscanned text is not returned; the audit stream
 reports `scan_limit_exceeded`. A person who must send a credential on purpose sets `arguments` to `warn` or `off`.
 
+## Hide personal data in results (since 0.3.4)
+
+```json
+{ "personalData": { "fields": ["name", "date_of_birth", "address"] } }
+```
+
+The agent receives `[HIDDEN:name]` instead of the value. Two things are hidden:
+
+- **The fields you list**, wherever they appear in a JSON result, at any depth. `date_of_birth`, `dateOfBirth` and
+  `Date of Birth` count as the same field. The whole value is hidden.
+- **Emails, phone numbers, US social security numbers and payment card numbers** in any text, whether or not you list
+  a field. Narrow this with `formats`: any of `email`, `phone`, `us_ssn`, `payment_card`.
+
+It covers results, error messages, and whatever a call hook returns. `"mode": "warn"` only reports. The audit stream
+says what kind was hidden and how many, never the value. A result too large or deeply nested to check is withheld.
+
+It works by field name and by format, so it does **not** find a name or address in a sentence, in CSV, or under a
+field you did not list. It does not look inside images, audio or base64 files. When you list fields and a result is not JSON, the audit stream records
+`result.fields_not_checked`. Phone matching covers `+` international numbers and US numbers with separators, and can
+hide other numbers of the same shape. A hidden number becomes text, which a client that checks `outputSchema` may
+reject. It changes only what the agent sees: the approver sees the arguments, and the signed outcome covers the
+original result. The surest protection is still a database view that leaves those columns out.
+
+## Prove nothing was removed or went around (since 0.3.4)
+
+- `"receiptWitnessFile": "/mnt/audit/heads.jsonl"` writes a second copy of each receipt's id and chain hash before the
+  call runs. If it cannot be written within 3 seconds, the call is refused. The path must be outside `storagePath`, in a folder that
+  already exists. Check it with `strix-verify chain ... --witness`.
+- `"forwardReceiptId": true` sends the receipt id to the upstream in `_meta["com.strixgov/receipt-id"]`, so your tool
+  can record it next to the change it makes. `strix-verify changes` then finds PostgreSQL changes with no receipt.
+
+**Checking either one needs `@strixgov/verifier` 1.26.0 or later.** Version 1.25.1 and earlier ignore
+`--witness` and can report success on a file whose last receipt was removed. `npm view @strixgov/verifier version` shows
+what npm serves.
+
+How to set up both checks, and what they cannot see, is in the `@strixgov/verifier` README.
+
 ## Argument rules (since 0.3.0)
 
-In the 0.3.0 source. `argumentRules` constrains what a call may carry, per tool name (or `*` for every tool):
+`argumentRules` constrains what a call may carry, per tool name (or `*` for every tool):
 
 ```json
 {
@@ -204,7 +241,7 @@ and a `withinPath` rule does not follow symlinks on the upstream's file system.
 
 ## Audit log file (since 0.3.0)
 
-In the 0.3.0 source, off by default. `auditLog: true` (or an absolute file path, or one starting with `~/`) appends every
+Off by default. `auditLog: true` (or an absolute file path, or one starting with `~/`) appends every
 audit event the proxy emits once it is running, except the credential-resolution notice at startup, as one JSON line (`{"ts": "...", "kind": "...", "detail": {...}}`) to `<storagePath>/audit.jsonl`, created
 owner-only when the proxy creates it (an existing file keeps its mode, and a symlink at the path is followed), so a
 log shipper can follow the file. `true` needs a `storagePath`; a relative path is refused because it would depend on
@@ -235,7 +272,7 @@ when one of those variables is not set in the shell that runs it, because startu
 
 ## HTTP upstream (since 0.3.0)
 
-In the 0.3.0 source, not in any npm release. Replace `command`/`args` with `url`:
+Replace `command`/`args` with `url`:
 
 ```json
 {
@@ -492,6 +529,21 @@ can't carry — `type` is the JSON-friendly bridge.
 **Signed approvals (0.2.3+).** With `"approval": { "type": "file", "requireSignedResponse": true, "approverKeys": [{ "publicKey": "<base64url Ed25519 public key>", "label": "alice" }] }`, an approving response must carry an Ed25519 signature from a listed key over the exact request file the proxy wrote, or the call is denied (`APPROVAL_UNSIGNED` / `APPROVAL_SIGNATURE_INVALID`). The recorded approver is the key's label and id, never text from the response file. Denials need no signature. Startup fails if `requireSignedResponse` is set without valid keys. This stops forging an approval by writing a file; it does not stop a process that can edit this config and restart the proxy. [`@strixgov/guard`](https://www.npmjs.com/package/@strixgov/guard) sets this up.
 | `"terminal"` | Interactive `y/N` prompt on stdin. Fails closed (`PROMPT_FAILED → DENY`) in any non-TTY context. | Direct-CLI testing where you're running the proxy yourself and want to manually approve. **Not viable under Claude Desktop spawn** — Claude Desktop owns the stdio channel; there's no terminal to prompt to. |
 
+**Keeping proof of who approved (since 0.3.4).** The approver's name in a receipt is not covered by the receipt's signature. Add `"keepEvidence": true` to a signed-approval config and the proxy also keeps what the approver signed, in `<storagePath>/signed-approvals.jsonl`. Then anyone with the approver's public key can check it offline:
+
+```sh
+npx @strixgov/verifier chain receipts.jsonl --jwks public-jwk.json \
+  --approvals signed-approvals.jsonl --approver-key alice=<public key> \
+  --require-approval HIGH,CRITICAL
+```
+
+- This check needs `@strixgov/verifier` 1.26.0 or later. Version 1.25.1 and earlier ignore these options, so their success says nothing about approvals.
+- Get the public key from the approver, not from the proxy's folder.
+- **The file holds the arguments of every approved call.** Receipts hold only a hash of them. Protect it like the data it contains; it is off by default for this reason.
+- If an approval cannot be stored, the call is denied.
+- It shows that the holder of that key said yes to that exact call. It does not show which person held the key, or that they understood what they approved.
+- Without `--require-approval`, someone who edits the receipts file can hide that an approval was needed. Someone who removes both the last receipt and its approval is not detected.
+
 **Example: file-based approval under Claude Desktop.** In your
 `notion-proxy-config.json`:
 
@@ -576,7 +628,9 @@ Run `strix-mcp-proxy --help` for the full flag list.
 | Append-only JSONL audit log file (`auditLog`) | since 0.3.0 | — |
 | OpenTelemetry export (0.3.1) | in npm 0.3.1 and later | — |
 | Upstream OAuth, signed pin file | — | planned |
-| Personal-data (PII) detection, secrets in unlisted formats | — | planned |
+| Hide personal data in results (`personalData`) | since 0.3.4; off by default | — |
+| Second copy of receipts (`receiptWitnessFile`), receipt id sent upstream (`forwardReceiptId`) | since 0.3.4; off by default | — |
+| Secrets in unlisted formats | — | planned |
 | Companion-pack classification | ✓ | — |
 | Heuristic fallback for unknown tools | ✓ | — |
 | Fail-closed default policy | ✓ | — |

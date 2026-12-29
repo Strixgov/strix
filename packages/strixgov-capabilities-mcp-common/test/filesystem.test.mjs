@@ -35,6 +35,9 @@ test("read-shaped tools are LOW READ", () => {
     "search_files",
     "get_file_info",
     "list_allowed_directories",
+    "read_text_file",
+    "read_media_file",
+    "list_directory_with_sizes",
   ];
   for (const name of reads) {
     const cap = byName.get(name);
@@ -70,10 +73,9 @@ test("move_file is HIGH WRITE — clobber-on-collision is hard to undo", () => {
   assert.equal(cap.mode, "WRITE");
 });
 
-test("delete-style ops are intentionally absent (reference server doesn't ship them) — heuristic must catch any fork that adds them", () => {
-  // This is a discipline test, not a code test. The reference
-  // @modelcontextprotocol/server-filesystem does not expose
-  // delete_* / remove_* / unlink. If a fork adds them, the heuristic
+test("delete-style ops are intentionally absent — the heuristic holds them at CRITICAL", () => {
+  // This is a discipline test, not a code test. server-filesystem 2.5.0
+  // ships delete_file and delete_directory. The heuristic
   // in @strixgov/tool-gateway/src/adapters/mcp.mjs classifies any tool
   // starting with delete/remove/drop/destroy as CRITICAL WRITE and
   // a fail-closed policy blocks it. This test pins the explicit
@@ -98,4 +100,13 @@ test("symlink / chmod / chown deliberately absent — same heuristic discipline 
     0,
     "filesystem pack must not classify symlink/chmod/chown — they belong at CRITICAL EXECUTE via heuristic, not LOW/MEDIUM by accident",
   );
+});
+
+test("reads the current servers mark read-only are listed; reads that can return a secret are not", async () => {
+  const { githubCapabilities } = await import("../src/github.mjs");
+  const { slackCapabilities } = await import("../src/slack.mjs");
+  const low = (caps) => new Set(caps.filter((c) => c.risk === "LOW" && c.mode === "READ").map((c) => c.name));
+  for (const n of ["get_issue", "get_me", "list_releases", "get_repository_tree", "issue_read"]) assert.ok(low(githubCapabilities).has(n), n);
+  for (const n of ["get_secret_scanning_alert", "list_secret_scanning_alerts", "update_gist", "projects_write"]) assert.ok(!low(githubCapabilities).has(n), n);
+  assert.ok(low(slackCapabilities).has("slack_get_channel_history"));
 });

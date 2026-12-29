@@ -150,24 +150,13 @@ async function parseArgs(argv) {
     for (const key of unknownConfigKeys(cfg)) {
       console.error(`[strix-proxy] warning: unknown config key '${key}' is ignored (typo?)`);
     }
+    // Everything in the file, not a list kept here: a setting left off a list
+    // would pass --validate and then do nothing. loadConfig refused unknown keys.
     return {
-      serverId: cfg.serverId,
-      upstream: cfg.upstream,
-      upstreamCredentials: cfg.upstreamCredentials,
+      ...cfg,
       capabilities: await resolveCapabilities(cfg.capabilities),
-      policy: cfg.policy,
-      approval: cfg.approval,
-      storagePath: cfg.storagePath,
-      keyPath: cfg.keyPath,
-      toolPinning: cfg.toolPinning,
-      hideDeniedTools: cfg.hideDeniedTools,
-      rateLimits: cfg.rateLimits,
       // Command-line scanning flags override the file, the same way --repin-tools does.
       secretScanning: scanningFromFlags(cfg.secretScanning),
-      hooks: cfg.hooks,
-      argumentRules: cfg.argumentRules,
-      auditLog: cfg.auditLog,
-      telemetry: cfg.telemetry,
       shadowDiscovery: argv.includes("--no-shadow-discovery") ? false : cfg.shadowDiscovery,
       // --repin-tools on the command line wins, so an operator can accept a
       // changed tool without editing the config file.

@@ -2,9 +2,10 @@
 /**
  * strix-guard — CLI.
  *
- *   strix-guard init [--config <path>] [--audit-config <path>]... [--webhook <url>] [--unsigned-approvals] [--dry-run]
+ *   strix-guard init [--config <path>] [--audit-config <path>]... [--webhook <url>] [--remote] [--unsigned-approvals] [--dry-run]
  *   strix-guard uninstall [--config <path>] [--dry-run]
  *   strix-guard approver init [--label <name>] [--force] | approver show
+ *   strix-guard page [--port <n>]
  *   strix-guard pending
  *   strix-guard approve <requestId> [--by <name>] [--reason <text>] [--unsigned-approvals]
  *   strix-guard deny    <requestId> [--by <name>] [--reason <text>]
@@ -16,6 +17,7 @@ import { runInit } from "../src/init.mjs";
 import { listPending, respond } from "../src/approvals.mjs";
 import { auditCoverage, formatCoverage } from "../src/coverage.mjs";
 import { createApproverKey, readApproverPublic, approveSigned } from "../src/approver.mjs";
+import { startApprovalPage } from "../src/page.mjs";
 import { runUninstall } from "../src/uninstall.mjs";
 import { ttyIo } from "../src/tty.mjs";
 
@@ -33,7 +35,7 @@ function help() {
   console.log(`strix-guard — the seatbelt for MCP agents
 
 Usage:
-  strix-guard init [--config <path>] [--audit-config <path>]... [--webhook <slack-webhook-url>] [--unsigned-approvals] [--dry-run]
+  strix-guard init [--config <path>] [--audit-config <path>]... [--webhook <slack-webhook-url>] [--remote] [--unsigned-approvals] [--dry-run]
       Detect your MCP client config (Claude Code ./.mcp.json, Claude
       Desktop, Cursor), back it up, and wrap every server with the
       governed Strix proxy. Reads pass; writes block for human approval;
@@ -41,6 +43,9 @@ Usage:
       with your approver key (created on first run if you are in a
       terminal). --unsigned-approvals opts out: approvals become files
       any process running as you can write.
+      --remote also wraps remote (streamable HTTP) servers that need no
+      login or take a token in a header. Do not use it for servers you
+      sign in to through a browser: the proxy cannot do that sign-in.
 
   strix-guard uninstall [--config <path>] [--dry-run]
       Restore each wrapped server's original command from its Guard proxy
@@ -50,6 +55,11 @@ Usage:
       Read-only audit of known MCP client configs: which servers are
       proxied and which are still launched directly. Never modifies a
       config. --strict exits 2 unless no direct/unknown route is found.
+
+  strix-guard page [--port <n>]
+      Approve or deny in a browser on this computer. Prints a private link.
+      Each approval still asks for your passphrase and is signed. Runs until
+      you press Ctrl+C. Needs an approver key.
 
   strix-guard pending
       List approval requests currently waiting on a human.
@@ -100,6 +110,7 @@ try {
       unsignedApprovals: has("--unsigned-approvals"),
       createApprover: io.isTty ? () => promptCreateApprover(io, { label: flag("--label") }) : undefined,
       auditExtra: multi("--audit-config"),
+      remote: has("--remote"),
       dryRun: has("--dry-run"),
       log: (line) => console.log(line),
     });
@@ -110,13 +121,21 @@ try {
     if (has("--json")) console.log(JSON.stringify(report, null, 2));
     else for (const l of formatCoverage(report)) console.log(l);
     if (has("--strict") && report.status !== "COVERAGE_ESTABLISHED_FOR_KNOWN_CONFIGS") process.exit(2);
+  } else if (cmd === "page") {
+    const port = has("--port") ? Number(flag("--port")) : 0;
+    if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error("strix-guard: --port needs a number from 0 to 65535");
+    const page = await startApprovalPage({ port });
+    console.log(`[strix-guard] approvals: ${page.url}`);
+    console.log("Open this link on this computer. It is private to you: do not share it. Ctrl+C stops the page.");
+    console.log("Type your passphrase only on a page you opened from here.");
+    for (const s of ["SIGINT", "SIGTERM"]) process.once(s, () => page.close().then(() => process.exit(0)));
   } else if (cmd === "pending") {
     const pending = await listPending();
     if (pending.length === 0) {
       console.log("[strix-guard] no pending approval requests");
     } else {
       for (const p of pending) {
-        console.log(`${p.requestId}  ${p.capabilityId ?? "?"}  risk=${p.risk ?? "?"}  at=${p.requestedAt ?? "?"}`);
+        console.log(`${p.requestId}  ${p.capabilityId ?? "?"}  risk=${p.risk ?? "?"}${p.serverId ? `  server=${p.serverId}` : ""}  at=${p.requestedAt ?? "?"}`);
         if (p.argsPreview) console.log(`  args: ${p.argsPreview}`);
       }
       console.log(`\napprove: strix-guard approve <requestId>   deny: strix-guard deny <requestId>`);

@@ -39,6 +39,37 @@ npx @strixgov/guard deny <requestId>
 # 5. The call runs and mints a signed receipt in ~/.strix-guard/receipts/
 ```
 
+### Approve in a browser (since 0.3.1)
+
+```bash
+npx @strixgov/guard page
+```
+
+Open the link it prints and leave the page open. Each waiting call appears on its own, with the tool name in
+plain words, everything it was sent, its risk and the time left. **Deny** is one click. **Approve** asks for
+your passphrase every time and signs exactly what you were shown. Ctrl+C in the terminal stops it.
+
+- It works only on the computer that runs it, not from a phone.
+- It shows only what the call contains. If the agent sends `customer_id: 42` and no name, you see 42 and no name.
+- Do not let the browser save the passphrase. An agent that can control that browser could then use it.
+- Type the passphrase only on a page you opened from your own terminal.
+
+### Remote servers (since 0.3.2)
+
+`init` wraps servers your client starts on this computer. A server your client reaches by URL is left alone and listed
+as not governed. To wrap those too:
+
+```bash
+npx @strixgov/guard init --remote
+```
+
+This works for streamable HTTP servers that need no login, or that take a token in a header. The token stays in your
+client config. It does **not** work for servers you sign in to through a browser: the proxy cannot do that sign-in, so
+do not use `--remote` if a config contains one. A server that resolves to a private network address is refused until you
+add `"allowPrivateNetwork": true` under `upstream` in `~/.strix-guard/servers/<id>.json`.
+
+### Slack notifications
+
 Want the ping where you actually live? Point approvals at Slack:
 
 ```bash
@@ -60,7 +91,7 @@ you decide or it times out to DENY).
 
 A known server is recognised by a word in its name or package, so a server you
 call `github` gets the GitHub pack even if it is a different program. Its tools
-that share a name with a pack read (`get_issue`) then run without asking.
+that share a name with a pack read (`get_commit`) then run without asking.
 
 Timeout without a decision → **DENY**. Guard never defaults a write to
 silent-allow.
@@ -74,8 +105,8 @@ does not control direct APIs or other credentials to the same resource.
 Installing the proxy is not the same as covering every route.
 
 After `init`, Guard runs a read-only **coverage audit** of the client
-configs it knows about (`./.mcp.json`, Claude Desktop, `~/.cursor/mcp.json`,
-`./.cursor/mcp.json`) and warns about any server still launched directly:
+configs it knows about (`./.mcp.json`, Claude Code's own `~/.claude.json`,
+Claude Desktop, `~/.cursor/mcp.json`, `./.cursor/mcp.json`) and warns about any server still launched directly:
 
 ```bash
 npx @strixgov/guard coverage [--audit-config <path>]... [--json] [--strict]
@@ -86,8 +117,17 @@ known locations. Guard cannot discover siblings it is not told about: if you
 wrapped a config in some other location, name the others with
 `--audit-config <path>` (repeatable on `init` and `coverage`).
 
-- `COVERAGE_INCOMPLETE` — a direct or unknown route was found. Guard does
-  not modify other configs; re-run `init --config <path>` to wrap them.
+Claude Code uses a server you added with `claude mcp add` (local scope)
+instead of the `.mcp.json` server of the same name, so a leftover direct copy
+bypasses the wrapped one. The audit reports it, and reports user-scope servers.
+Servers from Claude Code plugins, claude.ai connectors and managed settings are
+**not** examined.
+
+- `COVERAGE_INCOMPLETE` — a direct or unknown route was found, or an entry
+  still launches a proxy older than 0.3.4, which can run some writes without
+  asking. Guard does not modify other configs; re-run `init --config <path>`
+  to wrap or update them. An entry that pins no exact version is not checked
+  for age (`proxyVersion: null` in `--json`).
 - `COVERAGE_SCOPE_LIMITED` — nothing direct was found, but coverage is
   **not established**: the wrapped config is outside the known locations
   and no sibling was named, or no config could be read. `--strict` exits 2.
@@ -100,6 +140,17 @@ An entry counts as covered only when it launches the proxy with a `--config`
 file that Guard can read and that names an upstream. An entry that merely
 mentions the proxy, or points at a missing proxy config, is reported as
 direct or not established.
+
+### Updating Guard
+
+`init` changes **one client config per run**. If you use more than one client, run
+it once for each, then restart them all:
+
+```bash
+npx @strixgov/guard@0.3.2 init                              # the first config it finds
+npx @strixgov/guard@0.3.2 init --config ~/.cursor/mcp.json  # each other client
+npx @strixgov/guard@0.3.2 coverage --strict                 # exits 2 if one is still old
+```
 
 ## Who can approve
 
@@ -165,7 +216,7 @@ governed path. Guard is a developer-side control, not that boundary.
 ```
 
 Generated client entries launch a pinned `@strixgov/mcp-proxy` version
-(0.3.3), and that proxy pins its Strix dependencies (tool-gateway, mcp-adapter,
+(0.3.5), and that proxy pins its Strix dependencies (tool-gateway, mcp-adapter,
 capabilities-mcp-common) exactly, so a new Strix release does not change what an
 existing install runs. Third-party dependencies, such as the MCP SDK, still
 resolve within their declared ranges when `npx` installs the proxy.
@@ -184,7 +235,8 @@ npx @strixgov/guard uninstall [--config <path>] [--dry-run]
 ```
 
 Restores each wrapped server's original command, args and env from its Guard
-proxy config, keeps any other edits you made to the client config, and backs the
+proxy config. The result is equivalent but not byte-for-byte the original: the
+file is reformatted, and a server that had no `args` gets an empty list. It keeps any other edits you made to the client config, and backs the
 config up first. Restart your MCP client afterwards. `~/.strix-guard` is kept so
 your receipts stay verifiable offline; delete it yourself when you no longer need
 them. A full copy of the client config as it was before `init` is also in
