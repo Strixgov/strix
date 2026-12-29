@@ -16,7 +16,7 @@ import fs from "node:fs/promises";
 import http from "node:http";
 import path from "node:path";
 import { readApproverPublic, sha256Hex, writeSignedApproval } from "./approver.mjs";
-import { respond } from "./approvals.mjs";
+import { removeExpiredRequests, respond } from "./approvals.mjs";
 import { guardHome, guardPaths } from "./paths.mjs";
 
 const REQUEST_ID = /^[a-f0-9]{16,64}$/;
@@ -70,6 +70,7 @@ export async function startApprovalPage({ port = 0, env = process.env, now = Dat
   if (!pub) throw new Error("strix-guard: the approval page needs an approver key (run: strix-guard approver init, then strix-guard init)");
   const dir = guardPaths(guardHome(env)).approvalsDir;
   const html = await fs.readFile(new URL("./page.html", import.meta.url), "utf8");
+  await removeExpiredRequests({ env, now });
   const code = crypto.randomBytes(32).toString("base64url");
   const codeHash = crypto.createHash("sha256").update(code).digest();
   let origins = [];
@@ -110,6 +111,7 @@ export async function startApprovalPage({ port = 0, env = process.env, now = Dat
     const given = crypto.createHash("sha256").update(String(req.headers["x-strix-page-code"] ?? "")).digest();
     if (!crypto.timingSafeEqual(given, codeHash)) throw new Refused(401, "This link has expired. Use the newest one strix-guard printed.");
     if (req.method === "GET" && req.url === "/waiting") {
+      await removeExpiredRequests({ env, now });
       return json({ approver: { label: pub.label, kid: pub.kid }, now: now(), waiting: await readWaiting(dir, now()) });
     }
     if (req.method === "POST" && req.url === "/decide") {

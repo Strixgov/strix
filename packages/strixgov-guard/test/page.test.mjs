@@ -104,6 +104,14 @@ test("answered, expired, unknown and oversized calls cannot be approved", async 
   assert.equal((await r.decide(big)).status, 413);
 });
 
+test("the page deletes requests that timed out", async () => {
+  const r = await rig();
+  await r.ask();
+  const old = "ef".repeat(16);
+  assert.equal(await r.ask({ requestedAt: new Date(Date.now() - 120_000).toISOString() }, old), undefined);
+  assert.deepEqual(await fs.readdir(r.dir), [`${ID}.request.json`]);
+});
+
 test("another site, another host name, or no code gets nothing", async () => {
   const r = await rig();
   const item = await r.ask();

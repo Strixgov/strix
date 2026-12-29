@@ -154,6 +154,54 @@ function previewArgs(args) {
   return s.length > 240 ? s.slice(0, 237) + "..." : s;
 }
 
+const REQUEST_FILE = /^([0-9a-f]{32})\.request\.json$/;
+const LEFTOVER_GRACE_MS = 30_000;
+const NO_DEADLINE_MAX_AGE_MS = 24 * 60 * 60_000;
+const HALF_WRITTEN_MAX_AGE_MS = 60_000;
+
+/** When nobody can still be waiting on this request file. */
+async function requestExpiry(file) {
+  const st = await fs.lstat(file);
+  if (!st.isFile()) return Infinity;
+  let request;
+  try {
+    request = JSON.parse(await fs.readFile(file, "utf8"));
+  } catch {
+    return st.mtimeMs + HALF_WRITTEN_MAX_AGE_MS;
+  }
+  const deadline = Date.parse(request?.requestedAt) + request?.timeoutMs;
+  // A gateway that did not record its timeout may wait longer than we do.
+  return Number.isFinite(deadline) ? deadline + LEFTOVER_GRACE_MS : st.mtimeMs + NO_DEADLINE_MAX_AGE_MS;
+}
+
+/**
+ * Remove requests whose gateway died before it could clean up. They hold the
+ * call's arguments. Several gateways can share one folder, so only a request
+ * past its own deadline is removed. Never throws.
+ *
+ * @returns {Promise<number | null>} when the next remaining request expires
+ */
+async function removeExpiredRequests(dir) {
+  const names = await fs.readdir(dir).catch(() => []);
+  let next = null;
+  for (const name of names) {
+    const id = REQUEST_FILE.exec(name)?.[1];
+    if (!id) continue;
+    try {
+      const expiry = await requestExpiry(path.join(dir, name));
+      if (expiry <= Date.now()) {
+        await fs.unlink(path.join(dir, name));
+        await fs.unlink(path.join(dir, `${id}.response.json`)).catch(() => {});
+      } else if (Number.isFinite(expiry)) {
+        next = Math.min(next ?? Infinity, expiry);
+      }
+    } catch {
+      // Decided or removed meanwhile, or not ours to remove.
+    }
+  }
+  return next;
+}
+
 /**
  * File-watcher approver — first-class headless / CI primitive.
  *
@@ -166,6 +214,10 @@ function previewArgs(args) {
  *      reason?: string }`. Anything not `approved === true` is a denial.
  *   5. Always cleans up both files before returning.
  *   6. Timeout, parse error, IO error → DENY.
+ *
+ * A gateway that is killed cannot do step 5. So requests past their own
+ * deadline are removed when an approver is created, again when the ones
+ * found then expire, and on each call.
  *
  * The on-disk schema:
  *
@@ -205,6 +257,18 @@ export function fileApprover(opts = {}) {
   const signingKeys = requireSigned ? normalizeApproverKeys(opts.approverKeys) : null;
   const maxResponseAgeMs = opts.maxResponseAgeMs ?? DEFAULT_MAX_RESPONSE_AGE_MS;
 
+  let sweepTimer = null;
+  const sweep = async () => {
+    const next = await removeExpiredRequests(requestDir);
+    clearTimeout(sweepTimer);
+    if (next !== null) {
+      // Bounded: setTimeout fires at once for a delay above 2^31 - 1 ms.
+      sweepTimer = setTimeout(sweep, Math.min(Math.max(next - Date.now(), 0) + 1000, NO_DEADLINE_MAX_AGE_MS));
+      sweepTimer.unref();
+    }
+  };
+  void sweep();
+
   return async function fileApproverPrompt(capability, invocation, callOpts = {}) {
     const effectiveTimeout = callOpts.timeoutMs ?? timeoutMs;
 
@@ -213,6 +277,7 @@ export function fileApprover(opts = {}) {
     let responsePath;
     let requestSha256;
     let requestText;
+    void sweep();
 
     const cleanup = async () => {
       if (requestPath) await fs.unlink(requestPath).catch(() => {});

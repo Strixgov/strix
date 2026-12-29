@@ -4,6 +4,15 @@ All notable changes to `@strixgov/guard` are documented here.
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-29
+
+Launches `@strixgov/mcp-proxy` 0.3.6. Run `npx @strixgov/guard@0.3.3 init` again for each client and restart it.
+
+### Security
+- **A crash left a waiting call's contents on disk.** If the MCP client, the proxy or the computer stopped while a call
+  waited for approval, its request file stayed in `~/.strix-guard/approvals/`. `pending`, `page` and `uninstall` now
+  delete requests that timed out, and `pending` no longer lists them. The proxy does the same when it starts.
+
 ## [0.3.2] - 2026-12-25
 
 Launches `@strixgov/mcp-proxy` 0.3.5. With 0.3.1, ordinary reads such as `read_text_file` on the official filesystem

@@ -107,7 +107,10 @@ test("uninstall restores each wrapped server from its proxy config and keeps eve
   const wrapped = JSON.parse(await fs.readFile(cfg, "utf8"));
   wrapped.mcpServers.added = { command: "node", args: ["new.js"] };
   await fs.writeFile(cfg, JSON.stringify(wrapped));
+  const leftover = path.join(guardPaths(e.home).approvalsDir, `${"a".repeat(32)}.request.json`);
+  await fs.writeFile(leftover, JSON.stringify({ requestedAt: "2026-01-01T00:00:00Z", timeoutMs: 1000 }));
   const r = await runUninstall({ config: cfg, env: e.env, log: () => {} });
+  await assert.rejects(fs.access(leftover), "a crashed call's contents are not left behind");
   assert.equal(r.restored, 2);
   const after = JSON.parse(await fs.readFile(cfg, "utf8"));
   assert.deepEqual(after.mcpServers.db, original.db);

@@ -147,9 +147,9 @@ direct or not established.
 it once for each, then restart them all:
 
 ```bash
-npx @strixgov/guard@0.3.2 init                              # the first config it finds
-npx @strixgov/guard@0.3.2 init --config ~/.cursor/mcp.json  # each other client
-npx @strixgov/guard@0.3.2 coverage --strict                 # exits 2 if one is still old
+npx @strixgov/guard@0.3.3 init                              # the first config it finds
+npx @strixgov/guard@0.3.3 init --config ~/.cursor/mcp.json  # each other client
+npx @strixgov/guard@0.3.3 coverage --strict                 # exits 2 if one is still old
 ```
 
 ## Who can approve
@@ -204,7 +204,8 @@ governed path. Guard is a developer-side control, not that boundary.
 ```
 ~/.strix-guard/
   servers/<id>.json    per-server proxy config (your upstream command moves here verbatim)
-  approvals/           request/response files — the decision channel
+  approvals/           request/response files — the decision channel. A request holds the
+                       call's contents, unencrypted, until it is answered or times out
   receipts/<id>/       Ed25519-signed receipts per server
                        (<id> is the server's name; if another config uses the same name for a
                        different server, or the name is not a safe file name, a short hash is added)
@@ -216,7 +217,7 @@ governed path. Guard is a developer-side control, not that boundary.
 ```
 
 Generated client entries launch a pinned `@strixgov/mcp-proxy` version
-(0.3.5), and that proxy pins its Strix dependencies (tool-gateway, mcp-adapter,
+(0.3.6), and that proxy pins its Strix dependencies (tool-gateway, mcp-adapter,
 capabilities-mcp-common) exactly, so a new Strix release does not change what an
 existing install runs. Third-party dependencies, such as the MCP SDK, still
 resolve within their declared ranges when `npx` installs the proxy.

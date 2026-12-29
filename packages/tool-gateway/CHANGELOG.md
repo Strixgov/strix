@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.7] - 2026-12-29
+
+### Security
+- **`fileApprover` left a request file behind when its process was killed.** The file holds the call's arguments, and
+  nothing removed it, even after a restart. Requests past their own timeout are now deleted when an approver is created,
+  again when the ones found then expire, and on each call. A request another gateway in the same folder is still waiting
+  on is kept. A file that records no timeout is kept for 24 hours.
+
 ## [0.5.6] - 2026-12-25
 
 ### Added

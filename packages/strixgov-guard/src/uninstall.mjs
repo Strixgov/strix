@@ -21,6 +21,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { guardHome, guardPaths, detectClientConfig } from "./paths.mjs";
+import { removeExpiredRequests } from "./approvals.mjs";
 import { isAlreadyWrapped, guardOwnedProxyConfig, replaceFile } from "./init.mjs";
 import { restoreRemote } from "./remote.mjs";
 
@@ -89,6 +90,8 @@ export async function runUninstall(opts = {}) {
   log(`[strix-guard] ${opts.dryRun ? "dry run — would restore" : "restored"} ${restores.length} server(s) in ${detected.path}`);
   for (const p of plan) log(`  ${p.action.padEnd(7)} ${p.serverId}${p.reason ? ` — ${p.reason}` : ""}`);
   if (plan.length === 0) log("  (no Guard-wrapped servers in this config)");
+  // After an uninstall no proxy may ever start again to do this.
+  if (!opts.dryRun) await removeExpiredRequests({ env: opts.env });
   if (!opts.dryRun && restores.length > 0) {
     log("");
     log("Restart your MCP client. These servers now run without Guard: no approvals, no receipts.");

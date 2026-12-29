@@ -233,6 +233,11 @@ The on-disk schema is documented in `src/approval.mjs`. Default-deny
 applies: missing file = TIMEOUT = DENY, malformed JSON = PROMPT_FAILED
 = DENY, anything other than `{ approved: true }` = DENY.
 
+A request file holds the call's arguments, unencrypted. It is deleted when the
+call is answered or times out. If the process is killed first, the file is
+deleted the next time an approver uses that folder, once the request's own
+timeout has passed.
+
 ## Tenant + environment scoping
 
 If you run multiple agents on the same machine — different projects,

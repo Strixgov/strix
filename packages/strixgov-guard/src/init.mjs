@@ -42,7 +42,7 @@ const KNOWN_PACKS = ["notion", "github", "slack", "linear", "postgres", "filesys
  * test/package-contract.test.mjs checks it against the proxy in this repo.
  * Raise it deliberately, with Guard, after testing.
  */
-export const PROXY_VERSION = "0.3.5";
+export const PROXY_VERSION = "0.3.6";
 const PROXY_PACKAGE = "@strixgov/mcp-proxy";
 
 /**

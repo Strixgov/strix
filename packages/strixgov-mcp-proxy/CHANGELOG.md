@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.6] - 2026-12-29
+
+### Security
+- Pins `@strixgov/tool-gateway` 0.5.7, so the proxy deletes timed-out approval requests that a crash left in the
+  approvals folder, when it starts and as calls arrive.
+
 ## [0.3.5] - 2026-12-25
 
 ### Fixed

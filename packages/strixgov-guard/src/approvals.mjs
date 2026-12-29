@@ -20,9 +20,42 @@ import { randomBytes } from "node:crypto";
 import { guardHome, guardPaths } from "./paths.mjs";
 import { preview, visible } from "./display.mjs";
 
+const REQUEST_FILE = /^([a-f0-9]{16,64})\.request\.json$/;
+const GRACE_MS = 30_000;
+
+/**
+ * Remove requests nobody is waiting on. When Claude or the computer dies, the
+ * proxy cannot delete its request file, and that file holds the call's contents.
+ * Only a request past its own deadline is removed. Never throws.
+ *
+ * @returns {Promise<number>} how many were removed
+ */
+export async function removeExpiredRequests({ env = process.env, now = Date.now } = {}) {
+  const dir = guardPaths(guardHome(env)).approvalsDir;
+  let removed = 0;
+  for (const name of await fs.readdir(dir).catch(() => [])) {
+    const id = REQUEST_FILE.exec(name)?.[1];
+    if (!id) continue;
+    const file = path.join(dir, name);
+    try {
+      if (!(await fs.lstat(file)).isFile()) continue;
+      const request = JSON.parse(await fs.readFile(file, "utf8"));
+      const deadline = Date.parse(request?.requestedAt) + request?.timeoutMs;
+      if (!(deadline + GRACE_MS <= now())) continue;
+      await fs.unlink(file);
+      removed += 1;
+      await fs.unlink(path.join(dir, `${id}.response.json`)).catch(() => {});
+    } catch {
+      // Decided meanwhile, or unreadable: the proxy removes those.
+    }
+  }
+  return removed;
+}
+
 /** List pending approval requests. Returns [{ requestId, requestedAt, capabilityId, action, argsPreview }]. */
 export async function listPending(opts = {}) {
   const paths = guardPaths(guardHome(opts.env ?? process.env));
+  await removeExpiredRequests({ env: opts.env });
   const entries = await fs.readdir(paths.approvalsDir).catch(() => []);
   const out = [];
   for (const name of entries) {
@@ -30,6 +63,7 @@ export async function listPending(opts = {}) {
     const requestId = name.slice(0, -".request.json".length);
     try {
       const req = JSON.parse(await fs.readFile(path.join(paths.approvalsDir, name), "utf8"));
+      if (Date.parse(req.requestedAt) + req.timeoutMs <= Date.now()) continue; // timed out and refused
       let argsPreview = "";
       try {
         const s = JSON.stringify(req.invocation?.args);

@@ -12,7 +12,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
-import { listPending, respond } from "../src/approvals.mjs";
+import { listPending, removeExpiredRequests, respond } from "../src/approvals.mjs";
 import { guardPaths } from "../src/paths.mjs";
 
 const REQUEST_ID = "a1b2c3d4e5f60718a1b2c3d4e5f60718";
@@ -142,6 +142,28 @@ test("CLI denial remains available with no signing key", async () => {
     assert.equal(result.status, 0, result.stderr);
     const resp = JSON.parse(await fs.readFile(path.join(f.paths.approvalsDir, REQUEST_ID + ".response.json"), "utf8"));
     assert.equal(resp.approved, false);
+  } finally {
+    await fs.rm(f.dir, { recursive: true, force: true });
+  }
+});
+
+test("requests nobody is waiting on are deleted, not listed", async () => {
+  const f = await fixture();
+  const put = (id, ms, over) => fs.writeFile(
+    path.join(f.paths.approvalsDir, `${id}.request.json`),
+    JSON.stringify({ requestedAt: new Date(Date.now() - ms).toISOString(), timeoutMs: 60_000, capability: { id }, ...over }),
+  );
+  const [old, justTimedOut, waiting] = ["a", "b", "c"].map((c) => c.repeat(32));
+  try {
+    await put(old, 120_000);
+    await fs.writeFile(path.join(f.paths.approvalsDir, `${old}.response.json`), "{}");
+    await put(justTimedOut, 61_000);
+    await put(waiting, 1000);
+    assert.deepEqual((await listPending({ env: f.env })).map((p) => p.requestId).sort(), [REQUEST_ID, waiting].sort());
+    // The fixture request records no timeout, so Guard cannot tell and keeps it.
+    assert.deepEqual((await fs.readdir(f.paths.approvalsDir)).sort(), [REQUEST_ID, justTimedOut, waiting].map((id) => `${id}.request.json`).sort());
+    assert.equal(await removeExpiredRequests({ env: f.env, now: () => Date.now() + 300_000 }), 2);
+    assert.equal(await removeExpiredRequests({ env: { STRIX_GUARD_HOME: path.join(f.dir, "none") } }), 0);
   } finally {
     await fs.rm(f.dir, { recursive: true, force: true });
   }
