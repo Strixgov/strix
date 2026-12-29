@@ -14,8 +14,8 @@ client and restart it.
 - **`coverage --strict` passed while Claude Code ran an unwrapped server.** Claude Code keeps servers added with
   `claude mcp add` in `~/.claude.json`, and a local-scope one replaces the wrapped `.mcp.json` server of the same name.
   Guard did not read that file, so writes could run unapproved while it reported nothing direct. It now reads local and
-  user scope, including from a subfolder or a git worktree. All earlier versions are affected. Reported by an outside
-  reviewer.
+  user scope, including from a subfolder or a git worktree. All earlier versions are affected. Reported by Atul
+  Chaudhari.
 - `coverage` reports a server whose settings still let a write named like a read through.
 - `coverage --strict` passed when a wrapped server's proxy config let writes run without asking (automatic approvals, or
   MEDIUM or higher set to `ALLOW`). It now reports `RUNS_WITHOUT_APPROVAL`.
