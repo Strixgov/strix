@@ -7,7 +7,7 @@ without a network connection.
 
 It reads receipts. It does not approve, block, sign or change anything.
 
-> **Version 0.1.0, an early release.** MIT licence.
+> **Version 0.1.1, an early release.** MIT licence.
 
 ## Install
 
@@ -16,7 +16,7 @@ Needs Node.js 20 or later. Nothing else is installed with it.
 ```bash
 npm install -g @strixgov/traces
 strix-traces --version
-# or, from a file you were given: npm install -g ./strixgov-traces-0.1.0.tgz
+# or, from a file you were given: npm install -g ./strixgov-traces-0.1.1.tgz
 ```
 
 ## Try it in a minute, with no setup

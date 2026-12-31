@@ -694,6 +694,26 @@ export function checkpointWarning(o) {
   return '';
 }
 
+/** Signed times as written, shortened only when nothing is lost. */
+const when = (at) => String(at).replace(/^(\d{4}-\d\d-\d\d)T(\d\d:\d\d:\d\d)(?:\.000)?Z$/, '$1 $2');
+
+const REPORT_CSS = `:root{--bg:#f6f7f9;--card:#fff;--fg:#111c2b;--mut:#5a6a7d;--line:#e2e7ee;--ok:#0a6b3d;--okbg:#e7f6ee;--warn:#7d5200;--warnbg:#fdf2da;--bad:#a5121a;--badbg:#fdeaea;--plain:#eef1f5}
+@media(prefers-color-scheme:dark){:root{--bg:#0b1118;--card:#131c27;--fg:#e8eef5;--mut:#9babbd;--line:#253243;--ok:#5fd39a;--okbg:#0f2c20;--warn:#eec05a;--warnbg:#31260c;--bad:#ff8a82;--badbg:#371418;--plain:#1e2937;color-scheme:dark}}
+*{box-sizing:border-box}body{background:var(--bg);color:var(--fg);font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;padding:24px 16px}main{max-width:880px;margin:0 auto}
+.ok{--tone:var(--ok);--tint:var(--okbg)}.warn{--tone:var(--warn);--tint:var(--warnbg)}.bad{--tone:var(--bad);--tint:var(--badbg)}.plain{--tone:var(--fg);--tint:var(--plain)}
+.verdict{display:flex;gap:18px;background:var(--tint);border:1px solid var(--tone);border-radius:14px;padding:22px}.verdict svg{width:48px;height:48px;flex:none;fill:none;stroke:#fff;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}.verdict circle{fill:var(--tone);stroke:none}@media(prefers-color-scheme:dark){.verdict svg{stroke:#0b1118}}.verdict div{min-width:0}
+h1{font-size:.8rem;font-weight:600;margin:0;color:var(--mut)}.label{margin:2px 0 8px;color:var(--mut);overflow-wrap:anywhere}.verdict p{margin:6px 0 0}.verdict .label{margin:2px 0 8px}.verdict .headline{font-size:1.6rem;line-height:1.25;color:var(--tone);letter-spacing:-.01em}.first{border-top:1px solid var(--line);padding-top:10px;overflow-wrap:anywhere}
+.caveat{color:var(--mut);font-size:.9rem;padding:0 4px}.caveat strong{color:var(--fg)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px 20px;margin:14px 0}h2{font-size:1rem;margin:0 0 8px}h2.group{margin:26px 0 0}h3{font-size:1.05rem;margin:0 0 2px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;overflow-wrap:anywhere}.note{color:var(--mut);font-size:.9rem;margin:6px 0}.note strong{color:var(--fg)}
+.chip{display:inline-block;background:var(--tint);color:var(--tone);border-radius:999px;padding:1px 10px;font-size:.82rem;font-weight:600}
+.reasons{list-style:none;padding:10px 12px;margin:10px 0;background:var(--tint);border-radius:8px}
+.tiles{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 4px}.tile{flex:1 1 90px;border:1px solid var(--line);border-radius:10px;padding:8px 10px}.tile b{display:block;font-size:1.35rem;line-height:1.2;color:var(--tone,inherit)}.tile span{color:var(--mut);font-size:.78rem}.doubt .tile{border-style:dashed}.doubt .tile b{color:var(--mut)}
+table{width:100%;border-collapse:collapse}td,th{padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top;text-align:left}tr:last-child td{border-bottom:0}th{color:var(--mut);font-weight:600;font-size:.8rem}.end{text-align:right}
+.scroll{overflow-x:auto}.when{white-space:nowrap;color:var(--mut)}.tool{font-weight:600;overflow-wrap:anywhere}.tool .chip{margin-left:6px}tr.broken td{background:var(--tint)}tr.broken td:first-child{box-shadow:inset 4px 0 0 var(--tone);color:var(--fg)}tr.broken .chip{border:1px solid var(--tone)}
+code{color:var(--mut);font-size:.8em;overflow-wrap:anywhere}.keys{list-style:none;padding:0;margin:8px 0 0}.keys li{display:flex;flex-wrap:wrap;gap:4px 16px;justify-content:space-between;padding:8px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}.print{font-size:.95rem;color:var(--fg);word-spacing:.15em}
+ul{padding-left:20px;margin:8px 0}.limits li{margin:8px 0}.pairs td.ok,.pairs td.warn,.pairs td.bad{color:var(--tone)}.foot{text-align:right}
+@media(max-width:600px){body{padding:12px 10px}.verdict{flex-direction:column;gap:10px;padding:16px}.verdict .headline{font-size:1.3rem}.card{padding:14px}.calls tr{display:flex;flex-wrap:wrap;gap:4px 14px;border-bottom:1px solid var(--line);padding:10px 0}.calls tr.broken{background:var(--tint);box-shadow:inset 4px 0 0 var(--tone);padding-left:8px}.calls td{border:0;padding:0;background:none}.calls tr.broken td{background:none;box-shadow:none}.calls .when,.calls .tool{flex:1 0 100%}.calls tr:first-child{display:none}.calls td[data-l]::before{content:attr(data-l) " ";color:var(--mut);font-size:.8rem}}`;
+
 /** Rows per receipt store in the HTML report. */
 export const MAX_CALLS_SHOWN = 500;
 
@@ -739,7 +759,8 @@ export function renderHtml(o, pk) {
     AUTHORIZATION_UNVERIFIED_OR_CONTRADICTORY: 'For at least one execution, the record or its authorization failed verification or the presented facts contradict.',
   };
   const cls = (v) => (v === 'VERIFIED' || v === 'LINKED' ? 'ok' : v === 'INVALID' || v === 'CONTRADICTED' ? 'bad' : 'warn');
-  const rows = o.members.map((m) => `<tr><td>${esc(KIND[m.kind] ?? m.kind)}</td><td class="${cls(m.verdict)}">${esc(W[m.verdict] ?? m.verdict)}</td></tr>`).join('');
+  const chip = (tone, text) => `<span class="chip ${tone}">${text}</span>`;
+  const rows = o.members.map((m) => `<tr><td>${esc(KIND[m.kind] ?? m.kind)}</td><td class="end">${chip(cls(m.verdict), esc(W[m.verdict] ?? m.verdict))}</td></tr>`).join('');
   const linkText = o.links.map((l) => `<tr><td>${esc(KIND[l.a])} \u2194 ${esc(KIND[l.b])}</td><td class="${cls(l.state)}">${esc(LINK[l.state] ?? l.state)}</td></tr>`);
   const lrows = o.links.length
     ? [...new Set(linkText)].map((t) => (linkText.filter((x) => x === t).length > 1 ? t.replace('</td>', ` (${linkText.filter((x) => x === t).length} pairs)</td>`) : t)).join('')
@@ -796,11 +817,18 @@ export function renderHtml(o, pk) {
       const n = t.counts;
       const shown = t.calls.slice(-MAX_CALLS_SHOWN);
       const body = shown
-        .map((c) => `<tr><td>${esc(c.at)}</td><td>${esc(c.capability)}</td><td data-l="Decision" class="${c.decision === 'ALLOW' ? '' : 'warn'}">${{ ALLOW: 'Allowed', DENY: 'Refused' }[c.decision] ?? 'Unreadable'}</td><td data-l="Outcome" class="${c.outcome === 'NOT_USABLE' ? 'bad' : ['UNKNOWN', 'NOT_RECORDED', 'FAILED'].includes(c.outcome) ? 'warn' : ''}">${esc(OUT[c.outcome] ?? c.outcome)}${c.errorCode ? ` <code>${esc(c.errorCode)}</code>` : ''}${c.verdict === 'VERIFIED' ? '' : ` <span class="${cls(c.verdict)}">${esc(W[c.verdict] ?? c.verdict)}</span>`}</td></tr>`)
+        .map((c) => {
+          const decisionTone = c.decision === 'ALLOW' ? 'plain' : 'warn';
+          const outcomeTone = c.outcome === 'NOT_USABLE' ? 'bad' : ['UNKNOWN', 'NOT_RECORDED', 'FAILED'].includes(c.outcome) ? 'warn' : c.outcome === 'SUCCEEDED' ? 'ok' : 'plain';
+          const broken = c.verdict === 'VERIFIED' ? '' : ` class="broken ${cls(c.verdict)}"`;
+          return `<tr${broken}><td class="when">${esc(when(c.at))}</td><td class="tool">${esc(c.capability)}${c.verdict === 'VERIFIED' ? '' : ` ${chip(cls(c.verdict), esc(W[c.verdict] ?? c.verdict))}`}</td><td data-l="Decision">${chip(decisionTone, { ALLOW: 'Allowed', DENY: 'Refused' }[c.decision] ?? 'Unreadable')}</td><td data-l="Outcome">${chip(outcomeTone, esc(OUT[c.outcome] ?? c.outcome))}${c.errorCode ? ` <code>${esc(c.errorCode)}</code>` : ''}</td></tr>`;
+        })
         .join('');
-      return `<h3>${esc(t.server || t.memberId)}: <span class="${cls(t.verdict)}">${esc(W[t.verdict] ?? t.verdict)}</span></h3>${t.server ? '<p>The sender chose this name. It is not signed.</p>' : ''}
-${t.reasons.length ? `<ul>${t.reasons.map((w) => `<li>${esc(WHY[w] ?? w)} <code>${esc(w)}</code></li>`).join('')}</ul>` : ''}<p>${n.calls} call(s): ${n.allowed} allowed, ${n.refused} refused${n.unreadable ? `, ${n.unreadable} unreadable` : ''}. Of those allowed, ${n.succeeded} succeeded, ${n.failed} failed, ${n.unknown} unknown, ${n.notRecorded} with no outcome.${t.verdict === 'VERIFIED' ? ' The chain is unbroken from its first receipt. The newest receipts could have been removed together with their outcomes, and this check could not tell.' : ' Do not rely on these counts.'}</p>
-${shown.length < t.calls.length ? `<p>The newest ${shown.length} are listed. The JSON output has all ${t.calls.length}.</p>` : ''}<div class="scroll"><table class="calls"><tr><th scope="col">Signed at</th><th scope="col">Tool</th><th scope="col">Decision</th><th scope="col">Outcome</th></tr>${body}</table></div>`;
+      const tile = (v, label, tone = '') => `<div class="tile ${v && tone ? tone : ''}"><b>${esc(v)}</b><span>${label}</span></div>`;
+      const trusted = t.verdict === 'VERIFIED';
+      return `<section class="card"><h3>${esc(t.server || t.memberId)}: ${chip(cls(t.verdict), esc(W[t.verdict] ?? t.verdict))}</h3>${t.server ? '<p class="note">The sender chose this name. It is not signed.</p>' : ''}
+${t.reasons.length ? `<ul class="reasons ${cls(t.verdict)}">${t.reasons.map((w) => `<li>${esc(WHY[w] ?? w)} <code>${esc(w)}</code></li>`).join('')}</ul>` : ''}<div class="tiles${trusted ? '' : ' doubt'}">${tile(n.calls, 'calls')}${tile(n.allowed, 'allowed')}${tile(n.refused, 'refused', 'warn')}${tile(n.succeeded, 'succeeded', 'ok')}${tile(n.failed, 'failed', 'warn')}${tile(n.unknown, 'unknown', 'warn')}${tile(n.notRecorded, 'no outcome', 'warn')}${n.unreadable ? tile(n.unreadable, 'unreadable', 'bad') : ''}</div><p class="note">${n.calls} call(s): ${n.allowed} allowed, ${n.refused} refused${n.unreadable ? `, ${n.unreadable} unreadable` : ''}. Of those allowed, ${n.succeeded} succeeded, ${n.failed} failed, ${n.unknown} unknown, ${n.notRecorded} with no outcome.${trusted ? ' The chain is unbroken from its first receipt. The newest receipts could have been removed together with their outcomes, and this check could not tell.' : ' <strong>Do not rely on these counts.</strong>'}</p>
+${shown.length < t.calls.length ? `<p class="note">The newest ${shown.length} are listed. The JSON output has all ${t.calls.length}.</p>` : ''}<div class="scroll"><table class="calls"><tr><th scope="col">Signed at (UTC)</th><th scope="col">Tool</th><th scope="col">Decision</th><th scope="col">Outcome</th></tr>${body}</table></div></section>`;
     })
     .join('');
   const tcount = (o.unsignedContext ?? []).reduce((n, c) => n + c.droppedAttributes, 0);
@@ -814,21 +842,25 @@ ${shown.length < t.calls.length ? `<p>The newest ${shown.length} are listed. The
     unsure && `${unsure} of ${o.members.length} record set(s) could not be verified.`,
     contra && `${contra} contradiction(s) between records.`,
   ].filter(Boolean).join(' ');
-  const keys = (o.trust?.fingerprints ?? []).slice(0, 50).map((k) => `<li>${esc(k.kid)}<br><code>${esc(k.fingerprint)}</code></li>`).join('');
+  const keys = (o.trust?.fingerprints ?? []).slice(0, 50).map((k) => `<li><span>${esc(k.kid)}</span><code class="print">${esc(k.fingerprint)}</code></li>`).join('');
+  const tone = failed || contra || shortBy ? 'bad' : bad ? 'warn' : 'ok';
+  const mark = { ok: '<path d="M7 12.5l3.2 3.2L17 9"/>', warn: '<path d="M12 7v6M12 16.6v.1"/>', bad: '<path d="M8 8l8 8M16 8l-8 8"/>' }[tone];
+  const first = (o.toolReceipts ?? []).flatMap((t) => t.calls).find((c) => c.verdict !== 'VERIFIED');
+  const section = (title, inner) => `<section class="card"><h2>${title}</h2>${inner}</section>`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Strix Trace report</title>
-<style>:root{--bg:#fff;--fg:#14202e;--mut:#51606f;--ok:#0b6b3a;--warn:#8a5a00;--bad:#a4161a;--line:#d6dde4}@media(prefers-color-scheme:dark){:root{--bg:#0f1720;--fg:#e6edf3;--mut:#9aa7b4;--ok:#4cc38a;--warn:#e3b341;--bad:#ff7b72;--line:#2a3745}}
-body{background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif;margin:0;padding:24px 16px}main{max-width:760px;margin:0 auto}h1{font-size:1.4rem}h2{font-size:1.05rem;margin-top:1.6rem}table{width:100%;border-collapse:collapse}td{padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}code{color:var(--mut);font-size:.8em;overflow-wrap:anywhere}th{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);color:var(--mut);font-weight:600}.scroll{overflow-x:auto}@media(max-width:600px){.calls tr{display:flex;flex-wrap:wrap;gap:0 12px;border-bottom:1px solid var(--line);padding:8px 0}.calls td{border:0;padding:0 6px;overflow-wrap:anywhere}.calls td:nth-child(-n+2){flex:1 0 100%}.calls tr:first-child{display:none}.calls td[data-l]::before{content:attr(data-l) ": ";color:var(--mut)}}h3{font-size:1rem;margin-bottom:4px}.box{border:1px solid var(--line);padding:10px 12px;margin:12px 0}</style></head><body><main>
-<h1>Trace report</h1><p>${esc(pk.label ?? '')}</p>
-<div class="box">${bad ? `<strong class="bad">Do not rely on this report.</strong> ${bad} Ask the sender for a new report made from the original records, and ask what happened to these.` : '<strong>Every record here checks out.</strong>'}${shortBy ? ` <span class="bad">${esc(shortBy)}</span>` : ''} This shows whether the records were changed and how they connect. It does not show that the actions were right.${o.trust?.issuers === 'PACK_NOT_USED' ? ' The pack also came with its own list of accepted issuers. That list was not used: only the person checking can choose whom to accept.' : ''}<p><strong>If someone sent you this page, do not take its word for it.</strong> Check the original records with a checker you got yourself.</p></div>
-<h2>Signed with</h2><p>${o.trust?.keys === 'READER' ? 'Keys supplied by the person who ran this check.' : 'Keys that came with the records. Ask the signer for the fingerprint another way, such as by phone, and compare.'}</p><ul>${keys || '<li>No key was given.</li>'}</ul>
-<h2>Records</h2><table>${rows}</table>
-${tools ? `<h2>Tool calls</h2>${tools}` : ''}
-${o.links.length || !tools ? `<h2>Connections</h2><table>${lrows}</table>` : ''}
-${(o.authorization ?? []).length || !tools ? `<h2>Where authorization comes from</h2><table>${arows}</table>` : ''}
-${crows ? `<h2>What the chain covers</h2><ul>${crows}</ul>` : ''}
-${prows ? `<h2>What the issuers state</h2><ul>${prows}</ul>` : ''}
-${(o.unsignedContext ?? []).length ? `<h2>Telemetry (not signed)</h2><p>Reported by the agent's own tooling. It is not evidence and changed nothing above. ${tcount} other attribute(s) were left out.</p><table>${trows}</table>` : ''}
-<h2>What is missing or limited</h2><ul>${grows}</ul>
-${pk.provenance ? `<h2>How this was collected</h2><p>${esc(pk.provenance)}</p><p><code>Operator statement. It is not verified by this report.</code></p>` : ''}
-<p><code>completeness: ${esc(o.completeness)}</code></p></main></body></html>`;
+<style>${REPORT_CSS}</style></head><body><main>
+<header class="verdict ${tone}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11"/>${mark}</svg><div><h1>Trace report</h1><p class="label">${esc(pk.label ?? '')}</p>
+<p class="headline">${bad ? '<strong>Do not rely on this report.</strong>' : `<strong>Every record here checks out.</strong>`}</p>${bad ? `<p>${bad} Ask the sender for a new report made from the original records, and ask what happened to these.</p>` : ''}${shortBy ? `<p><strong>${esc(shortBy)}</strong></p>` : ''}${first ? `<p class="first">First call ${first.verdict === 'INVALID' ? 'that failed verification' : 'that could not be verified'}: <strong>${esc(first.capability)}</strong>, dated ${esc(when(first.at))} UTC. ${first.verdict === 'INVALID' ? 'What that record says cannot be trusted.' : 'What that record says is not established.'}</p>` : ''}</div></header>
+<div class="caveat"><p>This shows whether the records were changed and how they connect. It does not show that the actions were right.${o.trust?.issuers === 'PACK_NOT_USED' ? ' The pack also came with its own list of accepted issuers. That list was not used: only the person checking can choose whom to accept.' : ''}</p><p><strong>If someone sent you this page, do not take its word for it.</strong> Check the original records with a checker you got yourself.</p></div>
+${section('Records', `<table>${rows}</table>`)}
+${tools ? `<h2 class="group">Tool calls</h2>${tools}` : ''}
+${section('Signed with', `<p class="note">${o.trust?.keys === 'READER' ? 'Keys supplied by the person who ran this check.' : 'Keys that came with the records. Ask the signer for the fingerprint another way, such as by phone, and compare.'}</p><ul class="keys">${keys || '<li>No key was given.</li>'}</ul>`)}
+${o.links.length || !tools ? section('Connections', `<table class="pairs">${lrows}</table>`) : ''}
+${(o.authorization ?? []).length || !tools ? section('Where authorization comes from', `<table class="pairs">${arows}</table>`) : ''}
+${crows ? section('What the chain covers', `<ul>${crows}</ul>`) : ''}
+${prows ? section('What the issuers state', `<ul>${prows}</ul>`) : ''}
+${(o.unsignedContext ?? []).length ? section('Telemetry (not signed)', `<p class="note">Reported by the agent's own tooling. It is not evidence and changed nothing above. ${tcount} other attribute(s) were left out.</p><table>${trows}</table>`) : ''}
+${section('What is missing or limited', `<ul class="limits">${grows}</ul>`)}
+${pk.provenance ? section('How this was collected', `<p>${esc(pk.provenance)}</p><p class="note">Operator statement. It is not verified by this report.</p>`) : ''}
+<p class="foot"><code>completeness: ${esc(o.completeness)}</code></p></main></body></html>`;
 }

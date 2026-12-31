@@ -24,8 +24,16 @@ if (typeof document !== 'undefined' && document.getElementById('pick')) {
     $('status').textContent = t;
     $('status').className = bad ? 'bad' : '';
   };
+  const fit = () => {
+    const doc = $('report').contentDocument;
+    if ($('report').hidden || !doc?.body) return;
+    // Measured from the content, not the frame, so it can shrink as well as grow.
+    $('report').style.height = `${Math.ceil(doc.body.getBoundingClientRect().height) + 4}px`;
+  };
+  window.addEventListener('resize', fit);
   const show = async () => {
     $('report').hidden = true;
+    document.body.classList.remove('done');
     if (!files) return;
     say('Checking\u2026 A long record can take a minute.');
     // Let the browser draw that line before the work starts.
@@ -39,8 +47,10 @@ if (typeof document !== 'undefined' && document.getElementById('pick')) {
       const r = await checkFiles(files, reader);
       const rep = $('report');
       // The report has no scripts and may run none; same-origin only lets this page read its height.
-      rep.onload = () => (rep.style.height = `${rep.contentDocument.documentElement.scrollHeight + 4}px`);
+      rep.onload = fit;
       rep.hidden = false;
+      document.body.classList.add('done');
+      document.querySelector('label[for=pick]').textContent = 'Check another folder';
       rep.srcdoc = r.html;
       const short = checkpointWarning(r.out);
       if (!r.out.members.length) say('There are no records in this folder to check. That is not a pass.', true);
@@ -70,9 +80,14 @@ if (typeof document !== 'undefined' && document.getElementById('pick')) {
       for (const e of some) out.push(...(await walk(e, `${path}${entry.name}/`)));
     }
   };
-  document.addEventListener('dragover', (e) => e.preventDefault());
+  document.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    document.body.classList.add('over');
+  });
+  document.addEventListener('dragleave', (e) => e.relatedTarget || document.body.classList.remove('over'));
   document.addEventListener('drop', async (e) => {
     e.preventDefault();
+    document.body.classList.remove('over');
     const entries = [...e.dataTransfer.items].map((i) => i.webkitGetAsEntry()).filter(Boolean);
     try {
       await take((await Promise.all(entries.map((x) => walk(x)))).flat());

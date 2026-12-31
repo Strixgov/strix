@@ -7,42 +7,83 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src '__SCRIPT_HASH__'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <title>Strix Trace check</title>
 <style>
-:root{--bg:#fff;--fg:#14202e;--mut:#51606f;--bad:#a4161a;--line:#d6dde4;--act:#0b5cad;--panel:#f5f7f9}
-@media(prefers-color-scheme:dark){:root{--bg:#0f1720;--fg:#e6edf3;--mut:#9aa7b4;--bad:#ff7b72;--line:#2a3745;--act:#6cb6ff;--panel:#16212c;color-scheme:dark}}
+:root{--bg:#f6f7f9;--card:#fff;--fg:#111c2b;--mut:#5a6a7d;--line:#e2e7ee;--bad:#a5121a;--act:#1457c4;--actfg:#fff;--tint:#eef4fd}
+@media(prefers-color-scheme:dark){:root{--bg:#0b1118;--card:#131c27;--fg:#e8eef5;--mut:#9babbd;--line:#253243;--bad:#ff8a82;--act:#7db2ff;--actfg:#08101c;--tint:#14233a;color-scheme:dark}}
 *{box-sizing:border-box}
-body{background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif;margin:0;padding:24px 16px}
-main{max-width:792px;margin:0 auto}
-h1{font-size:1.4rem;margin:0 0 .4rem}
-.drop{border:1px dashed var(--mut);background:var(--panel);padding:16px;margin:16px 0}
-label{display:block;font-weight:600}
-input{display:block;margin:6px 0 0;max-width:100%;font:inherit}
-input:focus-visible{outline:2px solid var(--act);outline-offset:2px}
-.hint{color:var(--mut);font-size:.9rem;margin:.4rem 0 0}
-#status{min-height:1.5em;font-weight:600}
+[hidden]{display:none!important}
+body{background:var(--bg);color:var(--fg);font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;min-height:100vh}
+.top{display:flex;flex-wrap:wrap;gap:8px 16px;justify-content:space-between;align-items:center;max-width:912px;margin:0 auto;padding:16px}
+.brand{font-weight:700;font-size:1rem}
+.brand span{color:var(--mut);font-weight:400}
+.local{display:flex;gap:8px;align-items:center;color:var(--mut);font-size:.85rem}
+.local svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2}
+main{max-width:912px;margin:0 auto;padding:0 16px 32px}
+h1{font-size:2rem;line-height:1.2;letter-spacing:-.02em;margin:32px 0 8px;text-align:center}
+.lede{color:var(--mut);text-align:center;margin:0 auto 24px;max-width:34rem}
+.drop{background:var(--card);border:2px dashed var(--line);border-radius:16px;padding:40px 20px;text-align:center}
+.drop>svg{display:block;margin:0 auto;width:44px;height:44px;fill:none;stroke:var(--act);stroke-width:1.6;stroke-linejoin:round}
+.drop p{margin:10px 0 0;color:var(--mut);font-size:.9rem}
+.over .drop{border-color:var(--act);background:var(--tint)}
+.pick{position:relative;display:inline-block;margin-top:14px}
+.pick input{position:absolute;inset:0;width:100%;opacity:0;cursor:pointer}
+.pick input::file-selector-button{cursor:pointer}
+.pick label{display:inline-block;background:var(--act);color:var(--actfg);border-radius:10px;padding:11px 22px;font-weight:600;pointer-events:none}
+.pick input:focus-visible+label{outline:3px solid var(--act);outline-offset:3px}
+.pick label{position:relative}
+.pick input{z-index:1}
+details{background:var(--card);border:1px solid var(--line);border-radius:12px;margin-top:14px;padding:0 18px}
+summary{cursor:pointer;padding:14px 0;font-weight:600}
+summary span{color:var(--mut);font-weight:400}
+.opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:18px;padding:0 0 18px}
+.opts label{display:block;font-weight:600}
+.opts input{display:block;margin-top:8px;max-width:100%;font:inherit;color:var(--mut)}
+.opts input::file-selector-button{font:inherit;font-weight:600;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 12px;margin-right:10px;cursor:pointer}
+.opts p{color:var(--mut);font-size:.85rem;margin:8px 0 0}
+.own{color:var(--mut);font-size:.85rem;text-align:center;margin:18px auto 0;max-width:36rem}
+#status{text-align:center;font-weight:600;margin:16px 0 0}
+#status:empty{margin:0}
 .bad{color:var(--bad)}
-iframe{width:100%;height:78vh;min-height:320px;border:1px solid var(--line);background:var(--bg)}
+iframe{display:block;width:100%;height:78vh;border:0;margin-top:4px}
+/* With a report on screen the chooser shrinks to one row and the report carries the verdict. */
+.done h1,.done .lede,.done .drop>svg,.done .drop p,.done .own{display:none}
+.done .drop{display:flex;justify-content:flex-end;border:0;background:none;border-radius:0;padding:0 16px}
+.done .pick{margin:0}
+.done .pick label{padding:8px 16px}
+.done details{margin:12px 16px 0}
+.done main{padding-left:0;padding-right:0}
+.done #status{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+@media(max-width:600px){h1{font-size:1.5rem;margin-top:16px}.drop{padding:28px 14px}}
 </style>
 </head>
 <body>
+<header class="top">
+<div class="brand">Strix Traces <span>offline checker</span></div>
+<div class="local"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 4.500-3.400 8-8 9-4.600-1-8-4.500-8-9V6z"/></svg>Runs on this device. Nothing you choose leaves it.</div>
+</header>
 <main>
-<h1>Check a trace</h1>
-<p>Choose a trace pack folder. This page checks every signature here, in your browser. It has no network access, so nothing you choose leaves this device.</p>
-<p>Use a copy of this page you got yourself. If it came in the same folder as the records, the sender could have changed it.</p>
+<h1>Were these records changed?</h1>
+<p class="lede">Choose a trace pack folder and every signature in it is checked here, in your browser. This page has no network access.</p>
 <div class="drop">
-<label for="pick">Trace pack folder</label>
-<input id="pick" type="file" webkitdirectory multiple>
-<p class="hint">Or drop the folder anywhere on this page.</p>
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.500A1.500 1.500 0 0 1 4.500 5H9l2 2h8.500A1.500 1.500 0 0 1 21 8.500v9a1.500 1.500 0 0 1-1.500 1.500h-15A1.500 1.500 0 0 1 3 17.500z"/></svg>
+<div class="pick"><input id="pick" type="file" webkitdirectory multiple><label for="pick">Choose trace pack folder</label></div>
+<p>or drop the folder anywhere on this page</p>
 </div>
-<div class="drop">
-<label for="keys">Public keys you already trust (optional)</label>
+<details>
+<summary>Use your own keys <span>(optional, recommended if someone sent you the pack)</span></summary>
+<div class="opts">
+<div>
+<label for="keys">Public keys you already trust</label>
 <input id="keys" type="file" accept=".json,application/json">
-<p class="hint">Without this, the check uses the keys that came with the pack, which its author chose.</p>
+<p>Without this, the check uses the keys that came with the pack, which its author chose.</p>
 </div>
-<div class="drop">
-<label for="issuers">Outside issuers you accept (optional)</label>
+<div>
+<label for="issuers">Outside issuers you accept</label>
 <input id="issuers" type="file" accept=".json,application/json">
-<p class="hint">An outside issuer’s approval counts only if you supply both this list and your own keys above. A list inside the pack is never used.</p>
+<p>An outside issuer’s approval counts only if you supply both this list and your own keys. A list inside the pack is never used.</p>
 </div>
+</div>
+</details>
+<p class="own">Use a copy of this page you got yourself. If it came in the same folder as the records, the sender could have changed it.</p>
 <p id="status" role="status"></p>
 <iframe id="report" title="Trace report" sandbox="allow-same-origin" hidden></iframe>
 </main>

@@ -1,6 +1,6 @@
 {
   "name": "@strixgov/traces",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Turn the signed receipts a Strix Guard or MCP Proxy already writes into one report another person can check for themselves, offline.",
   "license": "MIT",
   "publishConfig": {

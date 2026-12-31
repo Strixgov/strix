@@ -3,6 +3,14 @@
 Versions follow semantic versioning. Before 1.0.0 the commands and the pack format may change in
 a minor version; the change will be listed here.
 
+## 0.1.1
+
+- New design for `check.html` and `report.html`: the result is stated first and names the first
+  call that failed or could not be verified, calls are marked in the table, and the page works on
+  a phone. What is verified, and how, is unchanged.
+- A `report.html` written by 0.1.0 is now reported as differing from what this version writes.
+  Go by the check result.
+
 ## 0.1.0
 
 First version. MIT licence.
