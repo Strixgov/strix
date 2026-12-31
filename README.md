@@ -1,4 +1,4 @@
-# Strix — open-source packages
+# Strix Governance — public execution-control packages
 
 This repository is the **public release surface** for the open-source
 pieces of [Strix](https://www.strixgov.com), an execution-control system
@@ -53,7 +53,7 @@ Governed Egress is a separate data-release product, not a Guard integration.
 | [`@strixgov/governed-action`](packages/strixgov-governed-action/) | `governedAction()` wraps any async function and `governedFetch()` wraps an HTTP call, so an arbitrary REST mutation becomes a governed action with an `npm install`-and-go path. Canonicalization is imported from `@strixgov/sdk`, never re-implemented. | [`@strixgov/governed-action`](https://www.npmjs.com/package/@strixgov/governed-action) |
 | [`@strixgov/traces`](packages/strixgov-traces/) | `strix-traces`: turns the receipts Strix Guard or MCP Proxy already write into a report another person can check offline. | [`@strixgov/traces`](https://www.npmjs.com/package/@strixgov/traces) |
 | [`@strixgov/swarm-adapter`](packages/strixgov-swarm-adapter/) | Governance binding for in-process orchestration frameworks (LangGraph first): a signed `delegate()` and a `governedTool()` that routes through the real swarm boundary. Imports nothing from LangChain. | [`@strixgov/swarm-adapter`](https://www.npmjs.com/package/@strixgov/swarm-adapter) |
-| [`@strixgov/guard`](packages/strixgov-guard/) | The seatbelt for MCP agents — one command wraps your MCP servers with Strix governance: writes require human approval, reads pass, and every action produces a signed receipt. | [`@strixgov/guard`](https://www.npmjs.com/package/@strixgov/guard) |
+| [`@strixgov/guard`](packages/strixgov-guard/) | Local CLI for supported, explicitly wrapped MCP routes: classified low-risk reads may pass, other calls require approval by default; proxied decisions produce signed receipts. | [`@strixgov/guard`](https://www.npmjs.com/package/@strixgov/guard) |
 | [`@strixgov/mcp-token-validator`](packages/strixgov-mcp-token-validator/) | Independent validator for Strix `execution_authorization_v1` tokens. Drop into your own MCP server, proxy, or credential broker to enforce capability-scoped governance — no Strix runtime dependency, no network calls, Ed25519 against your trusted JWKS using only `node:crypto`. | [`@strixgov/mcp-token-validator`](https://www.npmjs.com/package/@strixgov/mcp-token-validator) |
 | [`@strixgov/rcm-reference`](packages/strixgov-rcm-reference/) | Canonical governed-agent **reference architecture** for healthcare revenue-cycle management. The same prior-auth agent runs the same task ungoverned vs. governed across six real-world failure modes, on a real X12 278 surface, synthetic patients only. Dependency-free ESM; `node --test`, no install. | [`@strixgov/rcm-reference`](https://www.npmjs.com/package/@strixgov/rcm-reference) |
 | [`@strixgov/execution-authority`](packages/strixgov-execution-authority/) | External SDK for bounded authority over one exact proposed action, redemption before handler entry, outcome reporting and independent evidence verification. npm 0.1.0 is published; this tree prepares 0.1.1. SDK publication does not establish a deployed authority service or a live integration. | [`@strixgov/execution-authority`](https://www.npmjs.com/package/@strixgov/execution-authority) |
@@ -100,18 +100,62 @@ gateway. The verifier is also what proves Strix's hosted governance
 evidence — the same primitive, whether the record came from the local
 gateway or the platform.
 
-## Quick start
+## Evaluate Strix Governance in your developer workflow
+
+Start with the problem you need to solve. The paths below use existing
+public packages and specimens, not a hosted trial or an assurance claim.
+
+| I need to… | Start here | Scope |
+|---|---|---|
+| Gate MCP write operations before dispatch | [Guard setup and coverage audit](packages/strixgov-guard/README.md) · [MCP approval guide](https://www.strixgov.com/blog/human-approval-for-mcp-write-operations) | Configured, wrapped routes only; direct calls remain outside the boundary. |
+| Bind policy to an exact tool invocation | [MCP adapter](packages/strixgov-mcp-adapter/) · [Tool gateway](packages/tool-gateway/) · [Approval replay guide](https://www.strixgov.com/blog/prevent-ai-tool-approval-replay) | Local integration; use the adapter's separate authorization and outcome records where supported. |
+| Check signed decision receipts without the issuer's service | [Verifier offline fixtures](packages/strixgov-verifier/examples/) · [Verification guide](https://www.strixgov.com/blog/verify-ai-authorization-evidence) | Check the supplied bytes and trusted key; not proof of policy correctness, destination outcome or coverage. |
+| Inspect missing records or changed history | [Strix Traces](packages/strixgov-traces/) · [SIEM evidence guide](https://www.strixgov.com/blog/detect-missing-ai-evidence-in-siem) | Compare retained snapshots; a clean list alone does not establish completeness. |
+| Examine changing execution authority | [Stripe refund timing examination](https://lab.strixgov.com/stripe-refunds/) · [Coverage drift guide](https://www.strixgov.com/blog/detect-ai-governance-coverage-drift) | Documented bounded examination, including failures and residual timing window; not universal enforcement. |
+
+### Run a local verification regression in CI
+
+Clone this repository and use Node.js 20 or newer. No npm install, account,
+credentials or live request is needed for these fixtures:
 
 ```bash
-# Verify a Strix-governed record offline (no install needed)
-npx @strixgov/verifier@latest <evidenceId>
-
-# Govern an agent's tool calls locally
-npm install @strixgov/tool-gateway
-npx strix-gateway init
+git clone https://github.com/Strixgov/strix.git
+cd strix
+node scripts/check-public-receipts.mjs
 ```
 
-See each package's own README for the full story.
+The same command can run in an existing CI job after checking out a reviewed
+commit. Pin the commit in your own workflow for reproducibility. It expects
+two successful cases (valid receipt and intact chain) and two specific refusal
+cases (tampered receipt and broken chain). Unexpected output, exit status or
+missing inputs fail the job. All four fixtures use the public throwaway test
+key; they do not represent real actions or independently operated systems.
+
+For an evidence record retrieved from the public proof API, use a reviewed
+published version (this example fetches the record and key online):
+
+```bash
+npx --yes @strixgov/verifier@1.26.0 5686
+```
+
+For offline receipt verification with your own independently acquired key:
+
+```bash
+npx --yes @strixgov/verifier@1.26.0 receipt ./receipt.json --jwks ./trusted-jwks.json
+```
+
+The initial package acquisition may use npm; once installed, the receipt
+subcommand does not require the producer's service. Check the verification
+scope and verify key provenance separately. A signed decision is not a
+destination outcome.
+
+Report reproducible issues or successful **independent** runs via the
+[public issue tracker](https://github.com/Strixgov/strix/issues). Include
+the reviewed commit, Node version, commands, expected/observed result and
+the relevant fixture name. Do not post private receipts, credentials or
+sensitive data. For security-sensitive issues follow [CONTRIBUTING.md](CONTRIBUTING.md).
+
+See the package-specific guides for configuration and authorization boundaries.
 
 ## Verify in Claude Code (plugin)
 
