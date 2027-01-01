@@ -280,6 +280,7 @@ async function strandedEnv(proxyConfigPath) {
  *   signedApprovals?: boolean,   // accepted for compatibility; signed is the default
  *   unsignedApprovals?: boolean, // explicit opt-out: file approvals any local process can write
  *   createApprover?: () => Promise<object>, // called when signed mode has no key yet (the CLI prompts in a TTY)
+ *   downloadProxy?: (spec: string) => Promise<void>, // called before the client config changes; a throw leaves it as it was (the CLI passes src/download.mjs)
  *   platform?: NodeJS.Platform,
  *   cwd?: string,
  *   env?: NodeJS.ProcessEnv,
@@ -386,6 +387,11 @@ export async function runInit(opts = {}) {
     log(`[strix-guard] dry run — would wrap ${wraps.length} server(s) in ${detected.path} (approvals: ${mode}${mode === "signed" && !approver ? ", needs an approver key first" : ""}):`);
     for (const p of plan) log(`  ${p.action.padEnd(4)} ${p.serverId}${p.pack ? ` (pack: ${p.pack})` : ""}${p.reason ? ` — ${p.reason}` : ""}`);
     return { configPath: detected.path, kind: detected.kind, wrapped: 0, upgraded: 0, skipped: plan.filter((p) => p.action === "skip").length, dryRun: true, approvals: mode, plan };
+  }
+
+  // Before any change to the client config: if the proxy cannot start, wrapping would only break the servers.
+  if (opts.downloadProxy && plan.some((p) => p.action !== "skip" || p.reason === "already wrapped")) {
+    await opts.downloadProxy(`${PROXY_PACKAGE}@${PROXY_VERSION}`);
   }
 
   if (wraps.length > 0 || upgrades.length > 0) {

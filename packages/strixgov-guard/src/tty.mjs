@@ -25,7 +25,12 @@ export function ttyIo(stdin = process.stdin, stdout = process.stdout) {
         for (const ch of chunk) {
           if (ch === "\r" || ch === "\n") return done(resolve, buf);
           if (ch === "\u0003") return done(reject, new Error("cancelled"));
-          if (ch === "\u007f" || ch === "\b") { buf = buf.slice(0, -1); continue; }
+          if (ch === "\u007f" || ch === "\b") {
+            // Raw mode: the terminal erases nothing by itself. A muted prompt shows nothing either way.
+            if (buf && !mute) stdout.write("\b \b");
+            buf = [...buf].slice(0, -1).join("");
+            continue;
+          }
           buf += ch;
           if (!mute) stdout.write(ch);
         }

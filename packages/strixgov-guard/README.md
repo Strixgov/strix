@@ -147,9 +147,9 @@ direct or not established.
 it once for each, then restart them all:
 
 ```bash
-npx @strixgov/guard@0.3.3 init                              # the first config it finds
-npx @strixgov/guard@0.3.3 init --config ~/.cursor/mcp.json  # each other client
-npx @strixgov/guard@0.3.3 coverage --strict                 # exits 2 if one is still old
+npx @strixgov/guard@0.3.4 init                              # the first config it finds
+npx @strixgov/guard@0.3.4 init --config ~/.cursor/mcp.json  # each other client
+npx @strixgov/guard@0.3.4 coverage --strict                 # exits 2 if one is still old
 ```
 
 ## Who can approve
@@ -225,6 +225,11 @@ resolve within their declared ranges when `npx` installs the proxy.
 On Windows the entry is `cmd /c npx -y @strixgov/mcp-proxy@<version> --config …`,
 because MCP clients start commands without a shell and Node cannot start the
 `npx.cmd` shim that way. Requires Node 20 or later.
+
+`init` downloads that proxy before it changes your client config, so the client does
+not have to on its first start. If the proxy cannot be downloaded or started, `init`
+stops and your config stays as it was. A client that shows **Connection closed** after
+its first start may have cut a download short: run `init` again, and it repairs it.
 
 **No network telemetry.** Guard sends nothing anywhere except the
 approval notifications you explicitly configure with `--webhook`.
