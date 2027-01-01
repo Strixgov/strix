@@ -19,6 +19,7 @@ import { auditCoverage, formatCoverage } from "../src/coverage.mjs";
 import { createApproverKey, readApproverPublic, approveSigned } from "../src/approver.mjs";
 import { startApprovalPage } from "../src/page.mjs";
 import { runUninstall } from "../src/uninstall.mjs";
+import { downloadProxy } from "../src/download.mjs";
 import { ttyIo } from "../src/tty.mjs";
 
 const argv = process.argv.slice(2);
@@ -112,6 +113,7 @@ try {
       auditExtra: multi("--audit-config"),
       remote: has("--remote"),
       dryRun: has("--dry-run"),
+      downloadProxy: (spec) => downloadProxy(spec, { log: (line) => console.log(line) }),
       log: (line) => console.log(line),
     });
   } else if (cmd === "uninstall") {

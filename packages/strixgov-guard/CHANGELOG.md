@@ -4,6 +4,17 @@ All notable changes to `@strixgov/guard` are documented here.
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-31
+
+Launches the same `@strixgov/mcp-proxy` 0.3.6. If your servers already start, you do not need to run `init` again.
+
+### Fixed
+- **"Connection closed" after setup.** The proxy was first downloaded when the MCP client started. If the client gave up
+  during that download, npm 11 could keep a half-made folder, and every later start failed. `init` now downloads the
+  proxy first, removes npm's folder for that exact proxy version if it is broken, and downloads it again. If the proxy
+  cannot start, `init` stops before it changes the client config, so `init` now needs a connection the first time.
+- Backspace at the "Type yes" prompt removed the character but left it on screen.
+
 ## [0.3.3] - 2026-12-29
 
 Launches `@strixgov/mcp-proxy` 0.3.6. Run `npx @strixgov/guard@0.3.3 init` again for each client and restart it.
@@ -13,7 +24,7 @@ Launches `@strixgov/mcp-proxy` 0.3.6. Run `npx @strixgov/guard@0.3.3 init` again
   waited for approval, its request file stayed in `~/.strix-guard/approvals/`. `pending`, `page` and `uninstall` now
   delete requests that timed out, and `pending` no longer lists them. The proxy does the same when it starts.
 
-## [0.3.2] - 2026-12-25
+## [0.3.2] - 2026-12-29
 
 Launches `@strixgov/mcp-proxy` 0.3.5. With 0.3.1, ordinary reads such as `read_text_file` on the official filesystem
 server waited for approval, because its proxy knew fewer reads. Run `npx @strixgov/guard@0.3.2 init` again for each
